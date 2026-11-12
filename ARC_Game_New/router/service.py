@@ -1203,6 +1203,12 @@ def main():
     # app on loopback only. Binding admin to 127.0.0.1 is the actual control — it cannot be
     # reached from off-box regardless of what the reverse proxy is configured to forward.
     async def _serve_both():
+        # Every officer LLM call runs in asyncio.to_thread. The default pool is
+        # min(32, cpus + 4) threads, shared by ALL sessions: 6 players x 5 officers at a round
+        # start is 30 calls, so a seventh caller (or a slow call) queued for a free thread.
+        from concurrent.futures import ThreadPoolExecutor
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(max_workers=int(os.environ.get("CORA_LLM_THREADS", "96"))))
         public = uvicorn.Server(uvicorn.Config(
             app, host="0.0.0.0", port=args.port, log_level="info"))
         admin = uvicorn.Server(uvicorn.Config(

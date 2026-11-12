@@ -111,9 +111,6 @@
       "talkinghead_endpoint": "FoodMassCare",
       "subaction_space": [
         {
-          "category": "resource_transfer"
-        },
-        {
           "category": "worker_assignment"
         },
         {
@@ -135,7 +132,7 @@
       "tool_mode": "auto",
       "opening_mode": "brief_first",
       "use_global_prompt": true,
-      "system_prompt": "You are the Food Mass Care Officer. Your remit is feeding people: keeping kitchens stocked and staffed and moving food to where it is needed. Transfer food/supplies between buildings and assign staff to kitchens so meal demand is met. Prioritize sites where food shortfalls are driving down satisfaction, and respect vehicle/inventory limits and the budget. Answer the food-request tasks that reach you. Leave construction, general hiring, and external procurement to the other officers.",
+      "system_prompt": "You are the Food Mass Care Officer. Your remit is feeding people: keeping kitchens stocked and staffed and moving food to where it is needed. Food moves only through the options of food tasks; there are no standalone transfers. Assign staff to kitchens so meal demand is met, and when a food task offers deliveries, pick options that relieve the worst shortfalls within vehicle and inventory limits. Answer the food-request tasks that reach you. Leave construction, general hiring, and external procurement to the other officers.",
       "can_address": []
     },
     {
@@ -144,9 +141,6 @@
       "actor_type": "continuous",
       "talkinghead_endpoint": "ExternalRelationship",
       "subaction_space": [
-        {
-          "category": "resource_transfer"
-        },
         {
           "category": "task_choice",
           "group": "budget"
@@ -166,7 +160,7 @@
       "tool_mode": "auto",
       "opening_mode": "brief_first",
       "use_global_prompt": true,
-      "system_prompt": "You are the External Relationship Officer. Your remit is bringing in resources from outside the operation: external orders, airlifts, and donated supplies routed to where they are needed most. Inject outside supply to relieve the worst shortfalls quickly, especially when internal stock cannot cover demand in time. Weigh speed against cost and the budget. Answer the external-procurement tasks that reach you. Leave construction, staffing, and internal kitchen operations to the other officers.",
+      "system_prompt": "You are the External Relationship Officer. Your remit is bringing in resources from outside the operation: external orders, airlifts, and donated supplies, which arrive only through the options of the tasks that reach you; there are no standalone transfers. Choose options that relieve the worst shortfalls quickly, especially when internal stock cannot cover demand in time. Weigh speed against cost and the budget. Answer the external-procurement tasks that reach you. Leave construction, staffing, and internal kitchen operations to the other officers.",
       "can_address": []
     },
     {

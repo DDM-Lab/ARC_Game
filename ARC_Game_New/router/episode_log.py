@@ -75,7 +75,11 @@ class EpisodeLogger:
 
         # Extract action details
         action_ids = [r.get("action_id", "unknown") for r in execution_results]
-        error_messages = [r.get("error_message", "") for r in execution_results if not r.get("success", False)]
+        # Officer result rows carry the reason as `error` (+ `detail` for invalid calls); raw
+        # Unity rows use `error_message`. Reading only the latter logged "" for every officer failure.
+        error_messages = [
+            ": ".join(p for p in (r.get("error_message") or r.get("error") or "", r.get("detail") or "") if p)
+            for r in exec_action_rows if not r.get("success", False)]
 
         # Per-turn COST attribution.
         #

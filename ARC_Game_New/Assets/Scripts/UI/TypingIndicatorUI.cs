@@ -23,17 +23,29 @@ public class TypingIndicatorUI : MonoBehaviour
 
     private TextMeshProUGUI text;
     private float cycleSeconds = 0.35f;
+    // Characters before the dots that stay visible while the dots pulse ("Checking tasks ").
+    private int labelChars;
 
-    /// <summary>Bind to a TMP label and start pulsing. Safe to call once.</summary>
-    public void Begin(TextMeshProUGUI target, float cycleSeconds = 0.35f)
+    /// <summary>Bind to a TMP label and start pulsing, after an optional activity label
+    /// ("Checking tasks"). Safe to call once.</summary>
+    public void Begin(TextMeshProUGUI target, string label = null, float cycleSeconds = 0.35f)
     {
         text = target;
         this.cycleSeconds = Mathf.Max(0.05f, cycleSeconds);
-        if (text != null)
-        {
-            text.text = Dots;
-            text.ForceMeshUpdate();
-        }
+        SetLabel(label);
+    }
+
+    /// <summary>Change the activity label in place. Only a real change touches .text, so the
+    /// conversation layout is rebuilt once per activity, never per frame.</summary>
+    public void SetLabel(string label)
+    {
+        if (text == null) return;
+        string prefix = string.IsNullOrWhiteSpace(label) ? "" : label.Trim() + " ";
+        string next = prefix + Dots;
+        if (text.text == next && labelChars == prefix.Length) return;
+        labelChars = prefix.Length;
+        text.text = next;
+        text.ForceMeshUpdate();
         StopAllCoroutines();
         StartCoroutine(Animate());
     }
@@ -43,10 +55,11 @@ public class TypingIndicatorUI : MonoBehaviour
         if (text == null) yield break;
         text.ForceMeshUpdate();
         int total = Mathf.Max(1, text.textInfo.characterCount);
+        int first = Mathf.Min(total, labelChars + 1);
         var wait = new WaitForSecondsRealtime(cycleSeconds);
         while (true)
         {
-            for (int shown = 1; shown <= total; shown++)
+            for (int shown = first; shown <= total; shown++)
             {
                 text.maxVisibleCharacters = shown;
                 yield return wait;

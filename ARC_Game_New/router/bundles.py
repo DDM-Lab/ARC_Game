@@ -140,6 +140,9 @@ def _attach_global_prompt(cfg: dict, bundle) -> None:
         keep = {k: v for k, v in td.items() if isinstance(v, str) and v.strip()}
         if keep:
             cfg["tool_descriptions"] = keep
+    sso = getattr(bundle, "suggest_standing_orders", None)
+    if sso is not None:
+        cfg["suggest_standing_orders"] = bool(sso)
 
 
 def _known_tool_names() -> Optional[set]:

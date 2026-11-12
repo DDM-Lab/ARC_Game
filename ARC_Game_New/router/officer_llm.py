@@ -171,13 +171,12 @@ TOOL_SCHEMAS: Dict[str, dict] = {
                     "category": {
                         "type": "string",
                         "enum": ["construction", "worker_assignment",
-                                 "deconstruction", "worker", "resource_transfer"],
+                                 "deconstruction", "worker"],
                         "description": (
                             "The kind of action to look up: construction (build a "
                             "facility), worker_assignment (staff a built facility), "
-                            "deconstruction, worker (hire/train the shared labor pool), "
-                            "or resource_transfer (move food/people). Omit to see the "
-                            "whole roster."
+                            "deconstruction, or worker (hire/train the shared labor pool). "
+                            "Omit to see the whole roster."
                         ),
                     },
                     "building_type": {
@@ -185,8 +184,7 @@ TOOL_SCHEMAS: Dict[str, dict] = {
                         "enum": ["Kitchen", "Shelter", "CaseworkSite"],
                         "description": (
                             "For construction / worker_assignment / deconstruction, "
-                            "which building type. Ignored for worker and "
-                            "resource_transfer."
+                            "which building type. Ignored for worker."
                         ),
                     },
                 },

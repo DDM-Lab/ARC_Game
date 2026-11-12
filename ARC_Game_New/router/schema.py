@@ -249,6 +249,8 @@ class Bundle(BaseModel):
     # produce calls it cannot resolve. An unknown tool name is a WARNING at upload (the override is
     # inert), matching how an unknown name in the `tools` allowlist is handled.
     tool_descriptions: Optional[dict] = None
+    # Officers may suggest automating a task kind that keeps coming back (default on).
+    suggest_standing_orders: Optional[bool] = None
     tools: list = Field(default_factory=list)
 
     @field_validator("tool_descriptions")

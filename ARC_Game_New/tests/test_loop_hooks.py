@@ -45,9 +45,10 @@ async def _run_turn(sess, agent, steps_script):
 
 
 def _talk(step_id):
-    return {"content": None,
-            "tool_calls": [{"id": f"t{step_id}", "name": "send_message",
-                            "arguments": {"to": "Director", "message": f"step {step_id}"}}]}
+    # A read step, not send_message: a delivered Director message now ends the turn by itself,
+    # and these tests are about the hooks, not about that rule.
+    return {"content": f"step {step_id}",
+            "tool_calls": [{"id": f"t{step_id}", "name": "read_state", "arguments": {}}]}
 
 
 async def test_on_turn_start_injects():

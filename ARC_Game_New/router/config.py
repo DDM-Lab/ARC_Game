@@ -183,6 +183,9 @@ class RouterConfig:
     #                            is the one model-visible surface no prompt override reaches.
     #                            Parameters/enums stay harness-owned (they feed cora.tools).
     tool_descriptions: Optional[dict] = None
+    #   suggest_standing_orders : when an officer's task kind comes back, it may suggest (once per
+    #                            kind) that the Director automate it with a standing order.
+    suggest_standing_orders: bool = True
 
     def __post_init__(self):
         if self.agent_order_rule not in VALID_ORDER_RULES:
@@ -288,6 +291,7 @@ def config_from_dict(data: dict) -> RouterConfig:
         tool_policy=(data.get("tool_policy") or None),
         turn_instructions=(data.get("turn_instructions") or None),
         tool_descriptions=(data.get("tool_descriptions") or None),
+        suggest_standing_orders=bool(data.get("suggest_standing_orders", True)),
     )
 
 

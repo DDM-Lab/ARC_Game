@@ -148,6 +148,9 @@ public class AgentConversationUI : MonoBehaviour
     // Live messages still typing out; a click inside the conversation finishes them.
     private readonly List<AgentMessageUI> typingMessages = new List<AgentMessageUI>();
     private readonly Dictionary<TaskOfficer, float> generatingDeadline = new Dictionary<TaskOfficer, float>();
+    // What each busy officer is doing ("Checking tasks"), from the router's officer_status frames;
+    // shown in the waiting bubble ahead of the dots.
+    private readonly Dictionary<TaskOfficer, string> generatingActivity = new Dictionary<TaskOfficer, string>();
     private GameObject typingIndicatorItem;
     private Coroutine generatingWatchdog;
     // Backstop: an officer can end its turn without sending any client frame
@@ -768,21 +771,35 @@ public class AgentConversationUI : MonoBehaviour
 
     /// <summary>Mark one officer as generating (true) or done (false) and, if it
     /// is the officer on screen, show/hide the waiting bubble immediately.</summary>
-    public void SetOfficerGenerating(TaskOfficer officer, bool generating)
+    public void SetOfficerGenerating(TaskOfficer officer, bool generating, string activity = null)
     {
+        bool wasGenerating = generatingOfficers.Contains(officer);
         if (generating)
         {
             generatingOfficers.Add(officer);
             generatingDeadline[officer] = Time.realtimeSinceStartup + GeneratingTimeoutSeconds;
+            if (activity != null) generatingActivity[officer] = activity;
             EnsureGeneratingWatchdog();
         }
         else
         {
             generatingOfficers.Remove(officer);
             generatingDeadline.Remove(officer);
+            generatingActivity.Remove(officer);
         }
-        if (officer == currentSelectedAgent) RefreshTypingIndicator();
+        if (officer != currentSelectedAgent) return;
+        // An activity change on a bubble that is already showing updates its label in place: no
+        // new bubble, no re-layout of the conversation, no scroll jump.
+        TypingIndicatorUI live = typingIndicatorItem != null
+            ? typingIndicatorItem.GetComponent<TypingIndicatorUI>() : null;
+        if (generating && wasGenerating && live != null)
+            live.SetLabel(ActivityFor(officer));
+        else
+            RefreshTypingIndicator();
     }
+
+    string ActivityFor(TaskOfficer officer) =>
+        generatingActivity.TryGetValue(officer, out string a) ? a : null;
 
     /// <summary>Mark every configured (non-director) officer as generating — used
     /// on begin_round, where all continuous officers are dispatched at once.</summary>
@@ -804,6 +821,7 @@ public class AgentConversationUI : MonoBehaviour
     {
         generatingOfficers.Clear();
         generatingDeadline.Clear();
+        generatingActivity.Clear();
         RefreshTypingIndicator();
     }
 
@@ -846,7 +864,7 @@ public class AgentConversationUI : MonoBehaviour
         LayoutElement le = item.GetComponent<LayoutElement>();
         if (le != null) { le.minHeight = 60f; le.preferredHeight = 60f; }
 
-        item.AddComponent<TypingIndicatorUI>().Begin(text);
+        item.AddComponent<TypingIndicatorUI>().Begin(text, ActivityFor(officer));
         return item;
     }
 

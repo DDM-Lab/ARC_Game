@@ -45,6 +45,18 @@ def test_packs_listed_and_v6_1_marks_unavailable_choices():
     assert load_pack("minimal_v6").observation == {}
 
 
+def test_gui_manual_pack_is_the_officers_manual():
+    # gui_manual_v1 states the game as the GUI officers are told it; edit the config's manual and
+    # this pack together.
+    import json, os
+    cfg = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "config", "continuous_all_officers_qwen_interagent.json")
+    with open(cfg, encoding="utf-8") as f:
+        manual = json.load(f)["global_prompt"]["manual"]
+    assert load_pack("gui_manual_v1").sections["manual"] == manual + "\n\n"
+    assert system_prompt("gui_manual_v1").startswith(manual)
+
+
 def test_transfer_line_only_with_manual_transfers():
     assert "transfer(resource" not in system_prompt("minimal_v6")
     assert "transfer(resource" in system_prompt("minimal_v6", manual_transfers=True)

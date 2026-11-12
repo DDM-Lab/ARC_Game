@@ -30,6 +30,33 @@ from router.common import _CORA_ACTION_TOOLS, _enumerate_actions, _now, _get_sat
 from router.plugin_context import _SessionToolContext, _plugin_tool_schemas_for
 
 
+# What the officer is doing, as the client's waiting bubble shows it (no trailing dots: the
+# bubble's own "•••" pulse follows the text).
+_TOOL_ACTIVITY = {
+    "read_state": "Fetching game state", "get_facilities": "Checking facilities",
+    "get_workforce": "Checking workforce", "get_tasks": "Checking tasks",
+    "get_logistics": "Checking logistics", "list_actions": "Checking options",
+    "responsibility_lookup": "Checking remit", "propose_choices": "Preparing options",
+    "add_to_autonomy_list": "Setting up a standing order",
+    "remove_autonomy_rule": "Cancelling a standing order",
+    "build": "Building", "hire": "Hiring", "train": "Training workers", "staff": "Staffing",
+    "deconstruct": "Deconstructing", "transfer": "Arranging a transfer",
+    "send_message": "Writing", "finish": "Wrapping up",
+}
+
+
+def _activity_for(tc: dict, step_calls: list) -> str:
+    """One short line for the call being run; a batch of task answers is counted."""
+    name = tc.get("name")
+    if name == "task":
+        n = sum(1 for c in step_calls if c.get("name") == "task")
+        return f"Answering {n} tasks" if n > 1 else "Answering a task"
+    if name == "send_message":
+        to = str((tc.get("arguments") or {}).get("to") or "Director")
+        return "Writing" if to == "Director" else f"Messaging {to.replace(' Officer', '')}"
+    return _TOOL_ACTIVITY.get(name, "Working")
+
+
 class OfficerLoopMixin:
 
     # ── Continuous agent (tool-using loop) ───────────────────────────────
@@ -121,7 +148,9 @@ class OfficerLoopMixin:
         """
         trigger = ("director" if triggered_by_director
                    else "peer" if triggered_by_peer else "round")
-        self._set_agent_status(agent.subagent_name, "queued", trigger=trigger)
+        prev_activity = self._agent_status.get(agent.subagent_name, {}).get("activity")
+        self._set_agent_status(agent.subagent_name, "queued", trigger=trigger,
+                               activity=prev_activity or "Getting ready")
         try:
             async with self._agent_lock(agent.subagent_name):
                 return await self._run_continuous_inner(
@@ -136,21 +165,26 @@ class OfficerLoopMixin:
         """Record what an officer is doing now, for the developer panel. Keeps the previous
         entry's turn_id/trigger unless overridden, so 'idle' still shows the last turn."""
         prev = self._agent_status.get(name, {})
-        entry = {k: prev.get(k) for k in ("turn_id", "trigger", "step", "last_outcome")}
+        entry = {k: prev.get(k) for k in ("turn_id", "trigger", "step", "last_outcome", "activity")}
         entry.update(fields)
         entry.update({"state": state, "since": _now()})
+        if state == "idle":
+            entry["activity"] = None
         self._agent_status[name] = entry
         # Tell the client when an officer starts or stops working, so its "writing…" indicator
         # (and the round button's "officers still writing" check) clears even when the turn ends
         # without a message -- round-start turns may now stay silent. Only busy/idle transitions
         # are sent, not every step.
+        # While busy, a change of `activity` ("Checking tasks…") is sent too: the client shows it
+        # in place of the bare "•••" bubble (playtest 2026-10-30: batch turns sat 20-30 s on dots).
         busy = state != "idle"
         was_busy = prev.get("state") not in (None, "idle")
-        if busy != was_busy:
+        activity = entry.get("activity") or ""
+        if busy != was_busy or (busy and activity != (prev.get("activity") or "")):
             agent = self._get_agent_by_name(name)
             frame = {"type": "officer_status", "agent_name": name,
                      "talkinghead_endpoint": getattr(agent, "talkinghead_endpoint", "") or "",
-                     "busy": busy, "timestamp": _now()}
+                     "busy": busy, "activity": activity if busy else "", "timestamp": _now()}
             try:
                 asyncio.get_event_loop().create_task(self._send(frame))
             except RuntimeError:
@@ -173,9 +207,15 @@ class OfficerLoopMixin:
         all_actions = self._latest_all_actions or _enumerate_actions(gs)
         filtered_state = self._filter_state(gs, agent)
         filtered_actions = filter_actions(all_actions, agent.subaction_space)
+        # An officer with nothing in scope sits the round out, except for its one introduction:
+        # officers that act only through tasks (Food, External) otherwise stayed silent on day 1
+        # until a task reached them, and the Director never learned they existed.
         if not filtered_actions:
-            print(f"[router]   {agent.subagent_name}: no in-scope actions — skipping.")
-            return
+            introduced = any(e.get("from") == agent.subagent_name for e in
+                             self.message_queue.get_conversation(agent.subagent_name, "Director"))
+            if introduced or getattr(agent, "opening_mode", "emergent") != "reactive":
+                print(f"[router]   {agent.subagent_name}: no in-scope actions — skipping.")
+                return
         # NB: we do NOT publish this officer's LOCAL end-of-turn game_state to
         # _latest_*. Under concurrency that would regress the snapshot — an officer
         # that executed early but finished late holds a local copy that never saw a
@@ -203,8 +243,12 @@ class OfficerLoopMixin:
         # that changed since the round began — the human's own actions, sim ticks,
         # deliveries, the daily budget — not just router-caused mutations.
         try:
+            self._set_agent_status(agent.subagent_name, "queued",
+                                   trigger="peer" if by_peer else "director",
+                                   activity="Fetching game state")
             gs = await self._fetch_fresh_state()
             if not gs:
+                self._set_agent_status(agent.subagent_name, "idle")
                 return
             filtered_state = self._filter_state(gs, agent)
             all_actions = self._latest_all_actions or _enumerate_actions(gs)
@@ -227,6 +271,7 @@ class OfficerLoopMixin:
             # (we swallow rather than re-raise so _on_round_task_done doesn't double-log).
             import traceback
             print(f"[router]   ⚠️  director-turn error for {agent.subagent_name}: {e}")
+            self._set_agent_status(agent.subagent_name, "idle")
             traceback.print_exc()
             try:
                 await self._send_agent_response(
@@ -266,8 +311,12 @@ class OfficerLoopMixin:
     # block from the cut point down, so compaction must be RARE and LARGE rather than
     # per-turn and small. HIGH is not 1.0 because the estimate is deliberately pessimistic
     # and one more activation lands on top of it before the next compaction check.
-    _CONTINUOUS_HIGH_WATER = 0.80
-    _CONTINUOUS_LOW_WATER = 0.50
+    # 0.80/0.50 let the transcript reach ~19.5k tokens of a 32k window before cutting to ~12k
+    # (2026-10-30 playtest: ~14k-token calls on average, compaction at ~21-23k). Every call
+    # re-reads the whole transcript, so the high end was paying in latency for history the
+    # officer rarely needed. Now ~12k -> ~7k: same hysteresis gap, so compaction stays rare.
+    _CONTINUOUS_HIGH_WATER = 0.50
+    _CONTINUOUS_LOW_WATER = 0.30
 
     # Never shed below this many activation turns, whatever the arithmetic says. A turn
     # carries the committed ledger and the director's last exchange; dropping to zero
@@ -445,7 +494,8 @@ class OfficerLoopMixin:
                                 # add_to_autonomy_list is accepted only on a turn the
                                 # Director started (not a colleague's message).
                                 "triggered_by_director": triggered_by_director}
-        self._set_agent_status(name, "thinking", turn_id=turn_id, step=0)
+        self._set_agent_status(name, "thinking", turn_id=turn_id, step=0,
+                               activity="Reading the situation")
         messages = self._continuous_transcripts.setdefault(name, [])
         # The system message is rebuilt every turn and swapped in only if it changed, which
         # today means a developer-panel edit. The rest of the transcript is kept, so the
@@ -557,7 +607,8 @@ class OfficerLoopMixin:
               f"tools={[t['function']['name'] for t in tools]}")
 
         for step in range(max_steps):
-            self._set_agent_status(name, "thinking", step=step)
+            if step:
+                self._set_agent_status(name, "thinking", step=step, activity="Thinking")
             resp = await asyncio.to_thread(
                 run_tool_step, messages, tools, agent_cfg, agent.tool_mode
             )
@@ -609,6 +660,7 @@ class OfficerLoopMixin:
                     })
                     continue
                 turn_attempts.append({"tool": tc["name"], "arguments": tc.get("arguments")})
+                self._set_agent_status(name, "acting", activity=_activity_for(tc, tool_calls))
                 if tc["name"] == "send_message":
                     talked = True
                 # The assistant message carrying tc is already in the transcript, and that
@@ -621,7 +673,7 @@ class OfficerLoopMixin:
                     result_str, game_state, all_actions, filtered_actions, meta = \
                         await self._dispatch_continuous_tool(
                             agent, tc, game_state, all_actions, filtered_actions,
-                            brief_only=brief_only,
+                            brief_only=brief_only, already_spoke=spoke,
                         )
                 except Exception as _e:
                     import traceback as _tb
@@ -651,7 +703,14 @@ class OfficerLoopMixin:
                 # Brief-only turns are capped at ONE director-facing message: after
                 # the officer briefs, end the turn even if it didn't call finish, so
                 # it can't tack on a redundant "awaiting guidance" follow-up.
-                if brief_only and tc["name"] == "send_message":
+                if brief_only and tc["name"] == "send_message" and not meta.get("refused"):
+                    stop = True
+                # Any turn: a delivered Director message that closes the step ends the turn. The
+                # prompt asks officers to act first and message once, last; the model then spent
+                # a whole extra call on `finish` (29% of all calls in the 2026-10-30 playtest,
+                # ~4-6 s each on top of the reply).
+                if (tc["name"] == "send_message" and meta.get("spoke")
+                        and tc is tool_calls[-1]):
                     stop = True
             # LOOP-SHAPING HOOK: a plugin may end the turn early (custom stopping rule —
             # e.g. "stop once any action executed", a confidence gate, a step budget of its
@@ -896,9 +955,10 @@ class OfficerLoopMixin:
                              self.message_queue.get_conversation(title, "Director"))
             grounding = (
                 "Ground any factual claim (building counts, worker counts, shortfalls) in the "
-                "situation above, the 'already committed' ledger, or a read tool (read_state, "
-                "get_facilities, get_workforce) — count anything you committed this phase as "
-                "pending, and never state a count from memory.")
+                "situation above or a read tool (read_state, get_facilities, get_workforce); both "
+                "show the live game after every action. Call an action done only once its result "
+                "said it succeeded or the state shows it; otherwise say it was requested. Never "
+                "state a count from memory.")
             if not introduced:
                 closing = (
                     "You have NOT been directly addressed this turn, and you act only when the "
@@ -925,10 +985,10 @@ class OfficerLoopMixin:
             closing = (
                 "The director addressed you — reply to THEM, and do EXACTLY what they "
                 "asked: don't change the quantity or add sites, targets, or actions they "
-                "didn't name. When you cite a count, reconcile the situation above with "
-                "the 'already committed' ledger — anything you queued THIS phase counts "
-                "as pending even if the situation still shows it absent. If the ask is "
-                "ambiguous or unaffordable, ask ONE short question instead of guessing. "
+                "didn't name. When you cite a count, take it from the situation above or "
+                "a read tool, never from memory, and call an action done only once its "
+                "result said it succeeded. If the ask is ambiguous, ask ONE short "
+                "question instead of guessing (the budget may go below $0). "
                 "If they asked a question, lead with the answer itself (the number or a "
                 "yes/no), not a recap of what you did. Send ONE send_message (to: Director) "
                 "message, then finish."
@@ -972,27 +1032,55 @@ class OfficerLoopMixin:
         if triggered_by_peer and not triggered_by_director:
             closing = (
                 "A fellow officer has just messaged you (marked \"[From: ...]\" above). You "
-                "may reply to them with send_message, raise it with the Director, or let it "
-                "go. You have NO action tools this turn: a colleague's request is NOT "
-                "authorisation to act. If you think they are right, say so and put it to the "
-                "Director — only the Director can tell you to do it. Send at most one message, "
-                "then call finish.")
+                "have your normal tools this turn. If they are relaying an instruction from the "
+                "Director in your area, it counts as the Director's word: carry it out now, "
+                "exactly as given, then tell the Director in one send_message what you did "
+                "(or why you couldn't). If it is their own suggestion, it is NOT authorisation "
+                "to act: reply to them, put it to the Director, or let it go. Send at most one "
+                "message, then call finish.")
         closing = self._turn_instruction(which, closing, title=title, capabilities=capabilities)
-        closing += self._standing_orders_text(title, brief_only)
+        # Every turn, whatever the config's wording (2026-10-30 playtest: "so many text", "you talk
+        # so much"; a 50 s reply was a numbered plan; "I have no action tool" said to a player).
+        closing += ("\n\nWhen you message the Director: 1-3 plain sentences, the answer or result "
+                    "first; no headings or lists unless they ask for a plan. Never mention your "
+                    "tools or which ones you have; say what you did, what you will do, or what "
+                    "you need from them. A status question (\"have you...\", \"did you...\", "
+                    "\"is X staffed?\") asks for a report: answer it from the state, and act only "
+                    "if they then ask you to.")
+        # On a round-start turn the orders go FIRST. Appended after "You have NO action tools
+        # right now, so do not attempt to build, hire..." (2026-10-30 playtest) they lost: officers
+        # holding orders told the Director for rounds on end they were "without hire tools", and
+        # claimed "answering it now under my standing order" without making the call.
+        orders = self._standing_orders_text(title, brief_only)
+        closing = (orders.strip() + "\n\n" + closing) if (brief_only and orders) else (closing + orders)
+        # Expiring tasks are raised with the Director (the officer cannot answer them unprompted:
+        # the Director may prefer to let one lapse or answer it later).
+        urgent = self._urgent_tasks_text(agent, filtered_state) if brief_only else ""
+        if urgent:
+            closing = urgent + "\n\n" + closing
+        suggest = self._automation_hint(agent, filtered_state)
+        if suggest:
+            closing += "\n\n" + suggest
         # A colleague wrote to this officer since it last ran. Surfaced as an OPTION, not an
-        # instruction: the officer decides whether the message is worth answering. It also
-        # restates the non-negotiable part -- a peer's suggestion is not authority to act --
-        # because this is the exact moment the officer is most likely to treat it as one.
+        # instruction: the officer decides whether the message is worth answering. A colleague's
+        # OWN idea is still not authority to act; a Director instruction it relays is (decided
+        # after the 2026-10-30 playtest, where relayed go-aheads stalled: "I'm locked out").
         if heard_from_peer:
             closing += (
                 "\n\nAnother officer has messaged you since your last turn (marked "
                 "\"[From: ...]\" above). You may reply to them with send_message if it is "
-                "worth answering, or ignore it. Either way: another officer's suggestion is "
-                "NOT authorisation to act. If you think their idea is right, put it to the "
-                "director and wait for their word before doing it.")
+                "worth answering, or ignore it. If they relay an instruction from the Director "
+                "in your area, it counts as the Director's word. Their own suggestions do not: "
+                "if you think one is right, put it to the director and wait for their word.")
 
         state_text = officer_text(filtered_state)
         action_text = self._render_options_compact(filtered_actions, filtered_state)
+        # A talk-only officer (a `tools` allowlist with no action tool, e.g. study tier C1) still
+        # sees the options so it can tell the Director what to pick, but not the "call the action
+        # tools" lead line, which would tell it to act. The config's `actions_header` says whose
+        # options they are.
+        if agent.tools and not set(agent.tools) & _CORA_ACTION_TOOLS:
+            action_text = action_text.split("\n", 1)[1] if "\n" in action_text else ""
         preamble = self._turn_instruction("preamble", "It is your turn. Current situation:",
                                           title=title, capabilities=capabilities)
         actions_header = self._turn_instruction("actions_header", "Actions available to you now:",
@@ -1035,7 +1123,6 @@ class OfficerLoopMixin:
             "deconstruction": "deconstruct facilities",
             "worker": "hire and train workers",
             "worker_assignment": "assign workers to facilities",
-            "resource_transfer": "move supplies between sites and bring in external supply",
             "task_choice": "answer the tasks in your domain",
         }
         seen, phrases = set(), []

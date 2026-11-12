@@ -3,6 +3,8 @@
 A mixin of router.session.Session; its methods use the Session's state."""
 from __future__ import annotations
 
+import re
+
 from typing import List, Tuple, Optional
 
 
@@ -19,6 +21,44 @@ from cora.observation import officer_text, resolve_task_ref, task_group, task_to
 
 from router.common import _CORA_ACTION_TOOLS, _num, _enumerate_actions, _num_free_vehicles
 from router.plugin_context import _SessionToolContext
+
+# A message that invokes a standing order ("under my standing order", "per R3").
+_ORDER_CLAIM_RE = re.compile(r"\bstanding orders?\b|\bR\d+\b", re.IGNORECASE)
+
+# "I've already committed it", "is already taken", "I've just taken the $5,000 daily allocation".
+_DONE_CLAIM_RE = re.compile(
+    r"\bi(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:taken|took|committed|chose|chosen|picked|answered|"
+    r"resolved|accepted|claimed|handled|sent|requested|grabbed|selected|approved|locked in|secured)\b"
+    r"|\b(?:already|just)\s+(?:taken|committed|answered|resolved|handled|done|claimed|requested|locked in|secured)\b"
+    r"|\bis (?:already )?(?:committed|taken|handled|done|answered|resolved)\b", re.IGNORECASE)
+_TITLE_STOP = {"request", "community", "alert", "task", "first", "advisory"}
+# An officer suggesting automation ("Want me to grab it every day on a standing order?").
+_SUGGESTS_ORDER_RE = re.compile(r"\bstanding order\b|\bautomat", re.IGNORECASE)
+
+
+def _claimed_open_tasks(message: str, tasks: list, skip_ids: set) -> List[str]:
+    """Tokens of still-open tasks that one sentence of `message` both names and calls done.
+
+    Sentence-level, and only tasks the state can show are still open: in the 2026-10-30 playtest
+    this flagged 4 of 717 officer-to-Director messages, all four false ("FUND_STORM is already
+    committed at $50k" while it sat open). Matching whole messages instead flagged two true ones."""
+    tokens = task_tokens(tasks)
+    out = []
+    for sentence in re.split(r"(?<=[.!?;—])\s+", message):
+        if not _DONE_CLAIM_RE.search(sentence):
+            continue
+        low = sentence.lower()
+        for t in tasks:
+            tok = tokens.get(t.get("taskId"), "")
+            if not t.get("choices") or t.get("taskId") in skip_ids or tok in out:
+                continue
+            title = str(t.get("taskTitle") or "").lower()
+            words = [w for w in re.findall(r"[a-z]+", title) if len(w) > 3 and w not in _TITLE_STOP]
+            hit = sum(w in low for w in words)
+            if (tok and tok.split("#")[0].lower() in low) or (title and title in low) \
+                    or (len(words) >= 2 and hit >= max(2, len(words) - 1)):
+                out.append(tok)
+    return out
 
 
 class OfficerToolsMixin:
@@ -206,6 +246,8 @@ class OfficerToolsMixin:
                 desc = a.get("description", "")
                 marker = f"choice {cid}: "
                 text = desc.split(marker, 1)[-1] if marker in desc else ""
+                if tc.get("unavailable"):
+                    text += f" (UNAVAILABLE now: {tc['unavailable']})"
                 tasks[tid]["choices"].append((cid, text))
 
         lines = ["What you can do now (call the action tools with these arguments):"]
@@ -335,6 +377,7 @@ class OfficerToolsMixin:
         filtered_actions: List[dict],
         brief_only: bool = False,
         _skip_registry: bool = False,
+        already_spoke: bool = False,
     ) -> Tuple[str, dict, List[dict], List[dict], dict]:
         """Execute one tool call against the real game backends.
 
@@ -454,7 +497,37 @@ class OfficerToolsMixin:
                 return (f"ERROR: you cannot message {to!r}. You may address: "
                         + ", ".join(allowed) + "."), \
                     game_state, all_actions, filtered_actions, meta
+            # A round-start message that invokes a standing order when no order ran this turn is
+            # the false "I'm answering it now under my standing order" of the 2026-10-30 playtest.
+            # Bounced once, so the officer either makes the call or words it as not done.
+            ctx = self._turn_ctx.setdefault(agent.subagent_name, {})
+            if (brief_only and self._autonomy_rules.get(agent.subagent_name)
+                    and not ctx.get("order_executed") and not ctx.get("order_claim_bounced")
+                    and _ORDER_CLAIM_RE.search(message)):
+                ctx["order_claim_bounced"] = True
+                meta["refused"] = True
+                return ("NOT SENT: your message refers to a standing order, but no standing order "
+                        "was carried out this turn. If an order's condition holds, make its tool "
+                        "call now, then message. If not, rewrite the message without saying the "
+                        "order is being or has been carried out (e.g. its condition isn't met)."), \
+                    game_state, all_actions, filtered_actions, meta
+            # A message calling an open task done when no call answered it ("I've just taken the
+            # $5,000 daily allocation" with the task still open). Bounced once per turn.
+            if to == "Director" and not ctx.get("task_claim_bounced"):
+                answered = self._officer_answered_tasks.get(agent.subagent_name, set())
+                claimed = _claimed_open_tasks(message, (game_state or {}).get("allActiveTasks") or [],
+                                              answered)
+                if claimed:
+                    ctx["task_claim_bounced"] = True
+                    meta["refused"] = True
+                    return (f"NOT SENT: your message says {', '.join(claimed)} is done, but the state "
+                            "shows it still open and you have not answered it. Answer it with the "
+                            "task tool now if you should, or rewrite the message to say it is still "
+                            "open."), game_state, all_actions, filtered_actions, meta
             await self._send_agent_response(agent, message, "agent_response", to=to)
+            if to == "Director" and _SUGGESTS_ORDER_RE.search(message) \
+                    and not self._autonomy_rules.get(agent.subagent_name):
+                self._automation_suggested.add(agent.subagent_name)
             # `spoke` is what the post-loop fallback uses to decide whether the DIRECTOR got a
             # reply. A message to a peer is real work but it is NOT a reply to the director, so
             # it must not suppress that fallback -- otherwise an officer the director addressed
@@ -478,13 +551,37 @@ class OfficerToolsMixin:
 
         if name == "finish":
             note = str(args.get("note") or "").strip()
-            if note:
+            # The note is for an officer that ends its turn without having spoken. After a
+            # send_message it arrived as a second, third-person recap of the same reply
+            # ("flagged to Director and asked how they want to proceed"), the clutter
+            # playtesters asked to cut.
+            if note and not already_spoke:
                 await self._send_agent_response(agent, note, "agent_response")
                 meta["spoke"] = True
             meta["finish"] = True
             return "Turn ended.", game_state, all_actions, filtered_actions, meta
 
         return f"ERROR: unknown tool {name!r}.", game_state, all_actions, filtered_actions, meta
+
+    def _out_of_scope_reason(self, agent: AgentConfig, r, game_state: dict,
+                             all_actions: List[dict]) -> Optional[str]:
+        """When a call fails against the officer's scoped menu but resolves against the full one,
+        the target exists and simply isn't this officer's to act on. Say that, and who owns it:
+        the scoped resolver alone reported "no built facility matching 'Shelter Alpha'" for a
+        shelter that stood on the map (2026-10-30 playtest), and the officer relayed it as fact."""
+        try:
+            full, tr = executor.plan_turn([(r.tool, r.args)], executor.Menu(all_actions, game_state))
+        except Exception:
+            return None
+        if not full or full[0].status != "resolved" or not full[0].action_indices:
+            return None
+        action = tr.actions[full[0].action_indices[0]]
+        owners = self._owning_agents(action)
+        if agent.subagent_name in owners:      # it IS theirs: the scoped failure was something else
+            return None
+        who = " or ".join(owners) if owners else "the Director"
+        return (f"{full[0].summary} is outside your area, so you can't do it; {who} can. "
+                f"Ask them or tell the Director.")
 
     async def _execute_calls(self, agent: AgentConfig, calls: list, game_state: dict,
                              all_actions: List[dict], filtered_actions: List[dict], meta: dict):
@@ -496,6 +593,9 @@ class OfficerToolsMixin:
 
         Returns (result_text, game_state, all_actions, filtered_actions, meta)."""
         resolved, tr = executor.plan_turn(calls, executor.Menu(filtered_actions, game_state))
+        for r in resolved:
+            if r.status != "resolved" and not r.malformed:
+                r.reason = self._out_of_scope_reason(agent, r, game_state, all_actions) or r.reason
         ordered = sorted(resolved, key=lambda r: executor.ORDER.get(r.tool, 99))
         to_run, choices, errors, summaries = [], [], [], []       # to_run: (action, CallResult)
         for r in ordered:
@@ -587,6 +687,10 @@ class OfficerToolsMixin:
                             "success": ok, "error": err})
             if ok:
                 answered += 1
+                self._officer_answered_tasks.setdefault(agent.subagent_name, set()).add(tid)
+                if task.get("stableTaskId"):
+                    self._officer_answered_kinds.setdefault(agent.subagent_name, set()).add(
+                        task["stableTaskId"])
                 await self._fire_hooks(
                     "on_choice_resolved",
                     {"kind": "task_choice", "actor": agent.subagent_name, "source": "officer",
@@ -614,9 +718,12 @@ class OfficerToolsMixin:
         # Refresh the menu after mutating the world.
         all_actions = _enumerate_actions(game_state)
         filtered_actions = filter_actions(all_actions, agent.subaction_space)
-        meta["executed"] = executed
+        # Answered task choices are game actions too: counting only the to_run rows logged every
+        # task-only standing order as "executed: 0" and marked task-only turns as having done nothing.
+        meta["executed"] = executed + answered
         meta["results"] = results
-        parts = [f"Ran {len(to_run)} action(s); {executed} succeeded."]
+        # A task-only call said "Ran 0 action(s); 0 succeeded." before "Answered 1/1".
+        parts = [f"Ran {len(to_run)} action(s); {executed} succeeded."] if to_run or not choices else []
         if summaries:
             parts.append("Resolved: " + "; ".join(summaries))
         if lines:

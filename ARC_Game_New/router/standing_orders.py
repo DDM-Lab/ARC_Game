@@ -12,6 +12,7 @@ from typing import List, Tuple, Optional
 from router.config import AgentConfig
 from router.officer_llm import build_tools, DEFAULT_TOOLS
 from cora.tools import TOOLS, TOOL_BY_NAME
+from cora.observation import resolve_task_ref, task_group, task_token, task_tokens
 # The typed action tools (build/hire/train/staff/deconstruct/task/transfer) the officer emits;
 # Session._execute_calls runs them through cora.executor.
 _CORA_ACTION_TOOLS = {t["name"] for t in TOOLS}
@@ -106,6 +107,7 @@ class StandingOrdersMixin:
                     brief_only=False, _skip_registry=_skip_registry)
         finally:
             ctx.pop("autonomy_rule", None)
+        ctx["order_executed"] = ctx.get("order_executed", 0) + meta.get("executed", 0)
         for row in meta.get("results") or []:
             if isinstance(row, dict):
                 row["autonomy_rule"] = rule["rule_id"]
@@ -119,8 +121,83 @@ class StandingOrdersMixin:
         return (f"[Standing order {rule['rule_id']}] " + text,
                 game_state, all_actions, filtered_actions, meta)
 
+    # ── Expiring tasks and suggested automations ─────────────────
+    # 86 answerable tasks expired in the 2026-10-30 playtest in a round where their officer had
+    # only round-start turns. The officer still cannot answer them unprompted (reactive mode: the
+    # Director may want one to lapse, or to answer it later); it is told which are about to lapse
+    # so its one message can raise them, and, when a kind of task keeps coming back, it may suggest
+    # a standing order, which the Director grants explicitly through the card.
+    _URGENT_ROUNDS = 1
+
+    def _urgent_own_tasks(self, agent: AgentConfig, game_state: dict) -> List[dict]:
+        """The officer's own tasks with options, in their last two rounds."""
+        out = []
+        for t in (game_state or {}).get("allActiveTasks") or []:
+            left = t.get("roundsRemaining")
+            if not isinstance(left, int) or left > self._URGENT_ROUNDS or not t.get("choices"):
+                continue
+            owners = self._owning_agents(
+                {"action_type": "task_choice", "task_choice": {"group": task_group(t)}})
+            if agent.subagent_name in owners:
+                out.append(t)
+        return out
+
+    def _urgent_tasks_text(self, agent: AgentConfig, game_state: dict) -> str:
+        """The round-start note listing the officer's tasks about to lapse ('' when none)."""
+        urgent = self._urgent_own_tasks(agent, game_state)
+        if not urgent:
+            return ""
+        tokens = task_tokens((game_state or {}).get("allActiveTasks") or [])
+        lines = "\n".join(
+            f"  [{tokens.get(t['taskId']) or task_token(t)}] \"{t.get('taskTitle')}\" "
+            f"({'expires this round' if t.get('roundsRemaining') == 0 else '1 round left'})"
+            for t in urgent)
+        return ("YOUR TASKS ABOUT TO EXPIRE (the Director has not answered them):\n" + lines + "\n"
+                "If one matters, say so in your message with the option you recommend. The Director "
+                "may answer it, or choose to let it expire.")
+
+    def _automation_hint(self, agent: AgentConfig, game_state: dict) -> str:
+        """One line inviting the officer to suggest a standing order, the first time one of its
+        own task kinds comes back with a new id ('' otherwise; off with the config flag)."""
+        if not getattr(self.config, "suggest_standing_orders", True):
+            return ""
+        name = agent.subagent_name
+        if any(r.get("tool") == "task" for r in self._autonomy_rules.get(name, [])):
+            return ""
+        seen = self._task_kinds_seen.setdefault(name, {})
+        offered = self._automation_offered.setdefault(name, set())
+        hint_kind = None
+        for t in (game_state or {}).get("allActiveTasks") or []:
+            kind, tid = t.get("stableTaskId"), t.get("taskId")
+            if not kind or not t.get("choices") or not t.get("_mine"):
+                continue
+            ids = seen.setdefault(kind, set())
+            if ids and tid not in ids and kind not in offered and hint_kind is None:
+                hint_kind = (kind, t.get("taskTitle"))
+            ids.add(tid)
+        if hint_kind is None:
+            if name in self._automation_suggested:
+                return ("You have already suggested a standing order to the Director; don't suggest "
+                        "it again unless they bring it up.")
+            return ""
+        offered.add(hint_kind[0])
+        return (f"\"{hint_kind[1]}\" has come up again. If the Director keeps answering it the same "
+                "way, you may suggest, in one short sentence of your message, that you handle it "
+                "with a standing order (e.g. \"Want me to always take the daily $5,000?\"). Suggest "
+                "it once; if they say yes, propose it with add_to_autonomy_list.")
+
     def _standing_orders_text(self, officer: str, brief_only: bool) -> str:
-        """The officer's accepted orders, appended to its turn message ('' when none)."""
+        """The officer's accepted orders, then any the Director declined, for its turn
+        message ('' when there are neither)."""
+        text = self._accepted_orders_text(officer, brief_only)
+        denied = (self._autonomy_denied.get(officer) or [])[-3:]
+        if denied:
+            text += ("\n\nStanding orders the Director DECLINED (none of these is active; do them only "
+                     "when asked, and never say you will do them on your own):\n"
+                     + "\n".join(f"  {d}" for d in denied))
+        return text
+
+    def _accepted_orders_text(self, officer: str, brief_only: bool) -> str:
         rules = self._autonomy_rules.get(officer) or []
         if not rules:
             return ""
@@ -128,12 +205,16 @@ class StandingOrdersMixin:
             f"  {r['rule_id']}: {r['tool']} {self._autonomy_args_display(r['tool'], r['args'])}"
             f" — when: {r['context']}" for r in rules)
         if brief_only:
-            return ("\n\nSTANDING ORDERS the Director approved — the one exception to the above:\n"
+            tools = ", ".join(sorted({r["tool"] for r in rules}))
+            return ("STANDING ORDERS the Director approved. You DO have the tool for each of "
+                    f"these this turn ({tools}), and they come before anything below:\n"
                     f"{lines}\n"
-                    "For each order whose condition holds right now, carry it out with its tool, "
-                    "within its limits. The chat shows the result automatically, so you do not "
-                    "need to announce it. If no condition holds, leave the orders alone. Never "
-                    "use these tools for anything else on this turn.")
+                    "First check each order: if its condition holds right now, carry it out with "
+                    "its tool, within its limits, BEFORE sending any message. The chat shows the "
+                    "result automatically. If no condition holds, leave the orders alone. Any "
+                    "\"no action tools\" wording below means no tools for anything OUTSIDE these "
+                    "orders. Never say an order is being carried out unless you made the call "
+                    "this turn and it succeeded.")
         return ("\n\nYour standing orders (they run at the start of rounds):\n"
                 f"{lines}\n"
                 "If the Director tells you to stop one, cancel it with remove_autonomy_rule.")
@@ -215,8 +296,11 @@ class StandingOrdersMixin:
                     True, bool(decision.get("superseded")))
         if str(decision.get("decision") or "").lower() != "accept":
             note = (" (no human Director to approve it)" if decision.get("auto") else "")
-            return ("DENIED: the Director declined this standing order" + note + ". Don't do "
-                    "it unprompted; carry on as before.", True, False)
+            self._autonomy_denied.setdefault(name, []).append(f"{tool} {shown_args} — when: {context}")
+            return ("DENIED: the Director declined this standing order" + note + ". You have NO "
+                    "standing order for it: don't do it unprompted, and if you tell the Director, "
+                    "say you will ask them each time (never that you will handle it yourself).",
+                    True, False)
 
         final = " ".join(str(decision.get("context") or "").split()) or context
         edited = final != context

@@ -794,7 +794,7 @@ public class WebSocketManager : MonoBehaviour
     /// rejected again with the same credentials.
     /// </summary>
     [Serializable]
-    class OfficerStatusMessage { public string type; public string agent_name; public string talkinghead_endpoint; public bool busy; }
+    class OfficerStatusMessage { public string type; public string agent_name; public string talkinghead_endpoint; public bool busy; public string activity; }
 
     /// <summary>Router → client officer busy/idle notice (see OnMessageReceived). Returns false if
     /// the message was not actually an officer_status.</summary>
@@ -805,7 +805,7 @@ public class WebSocketManager : MonoBehaviour
         catch { return false; }
         if (msg == null || msg.type != "officer_status") return false;
         if (AgentConversationUI.Instance != null && TryResolveOfficer(msg.talkinghead_endpoint, out TaskOfficer officer))
-            AgentConversationUI.Instance.SetOfficerGenerating(officer, msg.busy);
+            AgentConversationUI.Instance.SetOfficerGenerating(officer, msg.busy, msg.activity);
         return true;
     }
 
@@ -1128,6 +1128,12 @@ public class WebSocketManager : MonoBehaviour
         }
     }
 
+    /// <summary>director_turn frames received on this connection. The router sends one when every
+    /// officer has finished its begin_round turn; GlobalClock compares against the count at its
+    /// first begin_round to know when the opening briefs are done. A counter rather than a flag
+    /// because this manager outlives MainScene reloads.</summary>
+    public int DirectorTurnsReceived { get; private set; }
+
     /// <summary>
     /// Receive director_turn signal from router.
     /// For manual director: unlock GUI. For LLM director: router handles it.
@@ -1136,6 +1142,7 @@ public class WebSocketManager : MonoBehaviour
     {
         try
         {
+            DirectorTurnsReceived++;
             Debug.Log("[WS] director_turn received - unlocking player GUI.");
             // Round over: every officer has finished, so clear any waiting bubbles
             // (including officers that ended their turn without sending a frame).

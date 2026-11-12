@@ -149,6 +149,23 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # Ids are session-wide (R1, R2, ...) so the Director can name one unambiguously.
         # Held for the life of this session only; a checkpoint does not carry them.
         self._autonomy_rules: Dict[str, List[dict]] = {}
+        # Orders the Director declined, per officer: kept in its turn instructions so it does not
+        # later talk as if one were active (M6, 2026-10-30 playtest).
+        self._autonomy_denied: Dict[str, List[str]] = {}
+        # Task ids each officer has answered (a delayed-funding task can stay listed afterwards).
+        self._officer_answered_tasks: Dict[str, set] = {}
+        # Kinds (stableTaskId) each officer has answered: a later task of the same kind is a NEW
+        # request. Shown the same token (FUND_STORM), an officer took the second storm-funding
+        # advisory for the one it had answered and let it expire ("already locked in", live check
+        # 2026-11-01).
+        self._officer_answered_kinds: Dict[str, set] = {}
+        # Task kinds each officer has seen (stableTaskId -> task ids) and the kinds it has already
+        # been invited to suggest automating (once per kind; see _automation_hint).
+        self._task_kinds_seen: Dict[str, Dict[str, set]] = {}
+        self._automation_offered: Dict[str, set] = {}
+        # Officers that have suggested a standing order: told not to repeat it (live check
+        # 2026-11-02: one suggestion invited per kind, but Lodging repeated it 3 times in 6 rounds).
+        self._automation_suggested: set = set()
         self._autonomy_seq: int = 0
         # proposal_id of the standing-order card on screen now. It shares _pending_choice
         # (and _director_attention_lock) with propose_choices, so one card at a time, and
@@ -684,6 +701,19 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
             if ep:
                 active = [t for t in active if task_officer(t) == ep]
             filtered["allActiveTasks"] = list(active)
+        # Who answers each visible task, by the same gate that runs it (2026-10-30 playtest:
+        # officers disowned their own tasks, "BUDGET_DAILY is not in my lane", and claimed others').
+        if filtered.get("allActiveTasks"):
+            tagged = []
+            for t in filtered["allActiveTasks"]:
+                owners = self._owning_agents(
+                    {"action_type": "task_choice", "task_choice": {"group": task_group(t)}})
+                repeat = (t.get("stableTaskId") in self._officer_answered_kinds.get(agent.subagent_name, ())
+                          and t.get("taskId") not in self._officer_answered_tasks.get(agent.subagent_name, ()))
+                tagged.append({**t, "_owner": ", ".join(owners) or "the Director",
+                               "_mine": agent.subagent_name in owners,
+                               **({"_repeat": True} if repeat else {})})
+            filtered["allActiveTasks"] = tagged
         return filtered
 
     def _log_turn(

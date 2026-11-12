@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 
 from cora.actions import enumerate_actions
-from cora.observation import task_group
+from cora.observation import _casework_site_in_use, choice_unavailable, task_group
 from cora.tools import TOOLS
 
 # The typed action tools (build/hire/train/staff/deconstruct/task/transfer) the officer emits;
@@ -69,6 +69,7 @@ def _enumerate_task_choices(game_state: dict) -> list[dict]:
     filter, not a separate check. Carries taskId/choiceId for execution.
     """
     out = []
+    casework_open = _casework_site_in_use(game_state)
     for t in (game_state.get("allActiveTasks") or []):
         tid = t.get("taskId")
         grp = task_group(t)
@@ -76,13 +77,19 @@ def _enumerate_task_choices(game_state: dict) -> list[dict]:
         for c in (t.get("choices") or []):
             cid = c.get("choiceId")
             text = (c.get("choiceText") or c.get("text") or "").strip()
-            out.append({
+            row = {
                 "action_type": "task_choice",
                 "description": f'answer task "{title}" → choice {cid}: {text}',
                 "cost": 0,
                 "task_choice": {"taskId": tid, "choiceId": cid,
                                 "group": grp, "taskTitle": title},
-            })
+            }
+            # Kept in the menu (ids stay stable, and the officer can tell the Director why an
+            # option is closed) but marked with the game's reason, as the player's panel greys it.
+            why = choice_unavailable(c, casework_open)
+            if why:
+                row["task_choice"]["unavailable"] = why
+            out.append(row)
     return out
 
 

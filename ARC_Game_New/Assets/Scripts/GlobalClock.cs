@@ -137,6 +137,16 @@ public class GlobalClock : MonoBehaviour
     // then flips this true and never fires again.
     private bool initialProposalSent = false;
 
+    // LLM mode, Day 1 Round 1: Proceed stays greyed out as "Generating..." until the officers'
+    // opening briefs are done (the router's first director_turn), so players read them instead of
+    // skipping past. Later rounds keep the "Officers still writing" confirmation instead.
+    // The cap is a backstop: a stalled router must never trap the player on the first round.
+    private const float OpeningBriefMaxWaitSeconds = 120f;
+    private int directorTurnsAtFirstRound = -1;
+    private float openingBriefGateStarted = -1f;
+    private bool openingBriefGateActive = false;
+    private string openingBriefSavedLabel;
+
     void Update()
     {
         // Kick off the very first agent proposal once everything is ready.
@@ -146,7 +156,58 @@ public class GlobalClock : MonoBehaviour
         if (!initialProposalSent)
         {
             if (RequestAgentProposal())
+            {
                 initialProposalSent = true;
+                directorTurnsAtFirstRound = WebSocketManager.Instance.DirectorTurnsReceived;
+            }
+        }
+        UpdateOpeningBriefGate();
+    }
+
+    bool OpeningBriefPending()
+    {
+        if (gymInstantMode || currentDay != 1 || currentTimeSegment != 0 || isSimulationRunning) return false;
+        // Plain game, or the router dropped: nothing is writing, so nothing to wait for.
+        if (WebSocketManager.Instance == null || !WebSocketManager.Instance.isConnected) return false;
+        if (openingBriefGateStarted < 0f) openingBriefGateStarted = Time.realtimeSinceStartup;
+        if (Time.realtimeSinceStartup - openingBriefGateStarted > OpeningBriefMaxWaitSeconds) return false;
+        // Before begin_round goes out the briefs have not even started.
+        if (!initialProposalSent) return true;
+        return WebSocketManager.Instance.DirectorTurnsReceived <= directorTurnsAtFirstRound;
+    }
+
+    void UpdateOpeningBriefGate()
+    {
+        if (executeButton == null) return;
+        bool pending = OpeningBriefPending();
+        if (pending == openingBriefGateActive)
+        {
+            // Other code (EnablePlayerInteractions) may re-enable the button; hold it while gated.
+            if (pending && executeButton.interactable) executeButton.interactable = false;
+            return;
+        }
+        openingBriefGateActive = pending;
+        TextMeshProUGUI label = executeButton.GetComponentInChildren<TextMeshProUGUI>();
+        if (pending)
+        {
+            executeButton.interactable = false;
+            if (label != null)
+            {
+                openingBriefSavedLabel = label.text;
+                label.text = "Generating...";
+                label.color = disabledColor;
+            }
+            GameLogPanel.Instance?.LogUIInteraction("round", "proceed_locked_for_opening_briefs");
+        }
+        else
+        {
+            if (!isSimulationRunning) executeButton.interactable = true;
+            if (label != null)
+            {
+                if (openingBriefSavedLabel != null) label.text = openingBriefSavedLabel;
+                label.color = Color.white;
+            }
+            GameLogPanel.Instance?.LogUIInteraction("round", "proceed_unlocked_after_opening_briefs");
         }
     }
 
@@ -261,7 +322,7 @@ public class GlobalClock : MonoBehaviour
     
     void OnExecuteButtonClicked()
     {
-        if (isSimulationRunning) return;
+        if (isSimulationRunning || openingBriefGateActive) return;
         
         // If waiting for report, clicking button shows the report
         if (isWaitingForReport)
