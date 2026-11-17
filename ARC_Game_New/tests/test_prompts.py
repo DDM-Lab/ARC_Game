@@ -21,6 +21,10 @@ PINNED = {
     ("minimal_v7", False, "hermes"): "fb7ba002622b",
     ("minimal_v7", True, "typed"): "5d5baf8a76f6",
     ("minimal_v7", True, "hermes"): "cf09013159c5",
+    ("minimal_v8", False, "typed"): "449146937d75",     # the human-parity benchmark (Nov 2026)
+    ("minimal_v8", False, "hermes"): "9d44f95268d9",
+    ("minimal_v8", True, "typed"): "66341b6c9c78",
+    ("minimal_v8", True, "hermes"): "77a3355df110",
 }
 
 # What the benchmark and RL get when they name no pack. Changing it is a decision, not a refactor:

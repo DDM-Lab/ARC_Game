@@ -350,11 +350,19 @@ class TaskBoard:
         per source, because effectiveStock is that kitchen's own stock minus its own
         outbound. The source is carried in the payload tag ("__food__<dest>|<kitchen>")."""
         out = {}
+        for _dest, kitchen, qty in self.food_orders():
+            out[kitchen] = out.get(kitchen, 0) + qty
+        return out
+
+    def food_orders(self):
+        """Every live kitchen food order as (destination, source kitchen, packs): queued, held by
+        a vehicle (dispatch to completion), or stuck. DeliverySystem.activeTasks' food entries."""
+        out = []
         def add(tag, qty):
             tag = str(tag or "")
-            if not tag.startswith("__food__") or "|" not in tag:
-                return
-            out[tag.split("|", 1)[1]] = out.get(tag.split("|", 1)[1], 0) + qty
+            if tag.startswith("__food__") and "|" in tag:
+                dest, kitchen = tag[8:].split("|", 1)
+                out.append((dest, kitchen, qty))
         for _seq, payload, _src, _dst, qty in self.pending:
             add(payload[2], qty)
         for load in self._dispatched():

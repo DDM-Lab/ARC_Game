@@ -141,3 +141,62 @@ def test_casework_choices_marked_until_a_casework_site_is_in_use():
     assert "no casework site is in use" in render(observe(gs, config=cfg))  # built but not staffed
     facs[-1]["isOperational"] = True
     assert "UNAVAILABLE" not in render(observe(gs, config=cfg))
+
+
+def test_human_view_shows_what_the_director_sees():
+    """minimal_v8 (ObsConfig.human_parity) on the surrogate: the round, card text with the group size,
+    the morning report, kitchen meals/capacity, the map, last turn's results; and no option prices or
+    casework marks the Director's cards do not show."""
+    from rl.cora_env import CoraEnv, CoraEnvConfig
+    env = CoraEnv(CoraEnvConfig(backend="sim", seed=8570238, prompt="minimal_v8", obs_encoding="compact",
+                                history=1, max_steps=40))
+    env.reset()
+    text, *_ = env.step([("build", {"type": "kitchen", "site_id": "2"}), ("build", {"type": "casework", "site_id": "99"})])
+    obs = env.observation
+    assert text.startswith("State:\nlast turn: build Kitchen at site 2: done; ")
+    assert "NOT done (site 99 is not available" in text
+    assert obs["round"] == 1 and "day 2 round 1 of 4 |" in text
+    assert "100 clients from Community Charleston requested relocation." in text
+    assert "Morning. " in text and "Today's focus:" in text
+    assert "Kitchen Alpha Kitchen NeedWorker 0/4 0/200 " in text
+    rows = obs["map"]["rows"]
+    gs = env.game.game_state
+    assert len(rows) == gs["mapState"]["mapGrid"]["height"] and "A Kitchen Alpha" in obs["map"]["key"]
+    assert "[Budget" not in text                     # option prices are not on the Director's cards
+    assert not any(c.get("unavailable", "").startswith("no casework site") for t in obs["tasks"]
+                   for c in t["choices"])
+
+
+def test_officer_state_reads_plainly_and_shows_casework_fit():
+    """2026-11-16 GUI playtests. Officers quoted the worker field names to the Director
+    ("freeUntrained 3, freeTrained 0, inTraining 0"); read shelter occupancy as 6167% (the game
+    exports a percentage); advised closing an empty casework site while other officers' casework
+    requests (one-line, no size) waited for room; and recommended casework sends the game then
+    refused for room. The benchmark/RL render keeps its field names."""
+    gs = {
+        "workforceState": {"freeTrainedWorkers": 0, "freeUntrainedWorkers": 3,
+                           "untrainedWorkersInTraining": 0},
+        "mapState": {"facilities": [
+            {"facilityName": "Casework Alpha", "buildingType": "CaseworkSite", "isOperational": True,
+             "buildingStatus": "InUse", "assignedWorkforce": 4, "requiredWorkforce": 4,
+             "currentPopulation": 2, "populationCapacity": 50, "incomingPopulation": 25,
+             "resources": {"foodPacks": 0}}]},
+        "allActiveTasks": [
+            {"taskId": 7, "taskTitle": "Casework Request", "affectedFacility": "Shelter_3",
+             "taskType": "Advisory", "roundsRemaining": 2, "_owner": "Lodging", "_mine": False,
+             "choices": [{"choiceId": 1, "choiceText": "Send 30 clients to a casework site",
+                          "destinationCategory": "CaseworkSite", "deliveryQuantity": 30,
+                          "triggersDelivery": True, "feasible": True}]}],
+        "dailyReports": [{"day": 4, "shelterOccupancyRate": 61.67}],
+    }
+    text = officer_text(gs)
+    assert "workers: 0 trained and 3 untrained free (free units: 3)" in text, text
+    assert "freeUntrained" not in text and "inTraining" not in text
+    assert "shelter occupancy 62%" in text
+    assert '"Casework Request" (2 left), 30 people — Lodging' in text
+    gs["allActiveTasks"][0]["_mine"] = True
+    assert "UNAVAILABLE now: no casework site has room for all 30" in officer_text(gs, "tasks")
+    from router.common import _enumerate_task_choices    # the officer's action menu agrees
+    row = _enumerate_task_choices(gs)[0]["task_choice"]
+    assert row["unavailable"].startswith("no casework site has room for all 30"), row
+    assert "workers: freeTrained 0 freeUntrained 3" in render(observe(gs))

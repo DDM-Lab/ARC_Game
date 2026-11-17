@@ -51,6 +51,7 @@ class CoraEnvConfig:
     image_mode: str = "none"              # prompt variant for image arms (the images are the caller's)
     manual_transfers: bool = False        # False = the human GUI's rule (transfers only via tasks)
     show_impacts: bool = True
+    info_only_tasks: bool = False         # flag choice-less tasks (reports, alerts) as nothing to answer
     obs_encoding: str = "compact"         # compact | json | delta
     history: int = 1                      # turns the policy sees; delta diffs only when > 1
     max_steps: int = 40                   # decision cap; a full game is cora.env.DECISIONS (29) and ends itself
@@ -78,17 +79,24 @@ class CoraEnv:
             self.system_prompt = ablate(self.system_prompt, c.ablation)
         self.prompt_sha = cora_prompts.prompt_sha(self.system_prompt)
         self.tools = openai_tools(manual_transfers=c.manual_transfers)
-        # The pack declares the observation features its text relies on (minimal_v6_1: marked choices).
-        self.obs_config = ObsConfig(show_impacts=c.show_impacts,
-                                    mark_unavailable_choices=bool(pack.observation.get("mark_unavailable_choices")))
+        # The pack declares the observation features its text relies on (minimal_v6_1: marked
+        # choices; minimal_v8: the human view). A pack setting wins over the run's default.
+        po = pack.observation
+        self.obs_config = ObsConfig(show_impacts=bool(po.get("show_impacts", c.show_impacts)),
+                                    mark_unavailable_choices=bool(po.get("mark_unavailable_choices")),
+                                    casework_room_mark=bool(po.get("casework_room_mark", True)),
+                                    info_only_tasks=bool(po.get("info_only_tasks", c.info_only_tasks)),
+                                    human_parity=bool(po.get("human_parity")))
         self.game: Optional[GameEnv] = None           # the Unity game, launched by the first reset()
         self.observation: Optional[dict] = None       # this decision's observation dict
         self.previous_observation: Optional[dict] = None
 
     # ── the turn ──
-    def _observe(self) -> str:
+    def _observe(self, calls=None) -> str:
         self.previous_observation, self.observation = self.observation, \
             observe(self.game.game_state, self.game.get_valid_actions(), self.obs_config)
+        if self.obs_config.human_parity and calls is not None:
+            self.observation["lastTurn"] = calls
         # A delta is only readable when the previous turn is in the policy's view.
         prev = self.previous_observation if self.config.history > 1 else None
         return user_message(self.observation, self.config.obs_encoding, prev)
@@ -135,7 +143,7 @@ class CoraEnv:
         env_s = time.time() - t0
         info = dict(info, call_results=results, calls=[r.as_dict() for r in results],
                     malformed=any(r.malformed for r in results), env_s=env_s)
-        return self._observe(), reward, terminated, truncated, info
+        return self._observe(info["calls"]), reward, terminated, truncated, info
 
     def close(self):
         if self.game is not None:

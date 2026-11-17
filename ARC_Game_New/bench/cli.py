@@ -75,6 +75,9 @@ def parse_args(argv=None):
                          "(cora/prompt_ablation.py)")
     ap.add_argument("--no-impacts", dest="impacts", action="store_false",
                     help="hide task choices' impacts from the observation (ablation)")
+    ap.add_argument("--info-only-tasks", action="store_true",
+                    help="flag tasks with no choices (reports, alerts) as information only, nothing "
+                         "to answer (as the GUI officers see them)")
     ap.add_argument("--obs_encoding", choices=["json", "compact", "delta"], default="compact",
                     help="compact = the text observation (default); json = the observation dict as "
                          "JSON; delta = compact with the facilities block diffed against the previous "
@@ -139,6 +142,7 @@ def _wandb_condition(args):
     """The experiment cell, so each cell is its own WandB run group."""
     return (f"img-{args.image_mode}_tools"
             + ("" if args.impacts else "_noimpacts")
+            + ("_infoonly" if args.info_only_tasks else "")
             + ("" if args.reasoning_effort == "low" else f"_eff-{args.reasoning_effort}")
             + ("" if args.transfers == "manual" else "_xfer-task_only")
             + f"_prompt-{os.path.splitext(os.path.basename(args.prompt))[0]}"
@@ -171,6 +175,7 @@ def main(argv=None):
     cfg = RunConfig(policy="noop" if args.validate else args.policy,
                     rounds=2 if args.validate else args.rounds,
                     prompt=args.prompt, ablation=args.ablate, show_impacts=args.impacts,
+                    info_only_tasks=args.info_only_tasks,
                     manual_transfers=args.transfers == "manual", obs_encoding=args.obs_encoding,
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
                     local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config, log_dir=str(ulog_dir),

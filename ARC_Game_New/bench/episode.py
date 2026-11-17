@@ -18,6 +18,7 @@ from bench.llm import ANTHROPIC_TEMP_MAX, LocalOptions, ask_tools, is_anthropic
 from rl.cora_env import CoraEnv, CoraEnvConfig
 from cora import prompts as cora_prompts
 from cora.env.game import DECISIONS
+from cora.actions import TOOL_ACTION_TYPE
 from cora.scoring import REWARD_WEIGHTS
 
 
@@ -29,6 +30,7 @@ class RunConfig:
     prompt: str = cora_prompts.DEFAULT_PACK
     ablation: str = ""
     show_impacts: bool = True
+    info_only_tasks: bool = False       # flag choice-less tasks (reports, alerts) as nothing to answer
     manual_transfers: bool = False      # False = the human GUI's rule (transfers only via tasks)
     obs_encoding: str = "compact"       # json | compact | delta
     history: int = 1                    # turns the model sees, including the current one
@@ -45,9 +47,7 @@ class RunConfig:
 
 
 # Category names for the per-round action mix (actCats); the analysis and plotting scripts read these.
-_ACTION_CATEGORY = {"build": "construction", "hire": "worker", "train": "worker",
-                    "staff": "worker_assignment", "deconstruct": "deconstruction",
-                    "transfer": "resource_transfer"}
+_ACTION_CATEGORY = TOOL_ACTION_TYPE
 
 
 def _round_record(rnd, reward, total, info, call_results, state, raw, dec, parsed_ok, rtrace, rtok):
@@ -118,7 +118,8 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
     # Real-image arms capture the live frame at decision time (render build, step capture).
     cenv = CoraEnv(CoraEnvConfig(
         prompt=cfg.prompt, ablation=ablation, image_mode=image_mode if use_image else "none",
-        manual_transfers=manual_transfers, show_impacts=show_impacts, obs_encoding=obs_encoding,
+        manual_transfers=manual_transfers, show_impacts=show_impacts, info_only_tasks=cfg.info_only_tasks,
+        obs_encoding=obs_encoding,
         history=history if state_only else 1, max_steps=rounds + 5,
         seed=seed,
         map_config=cfg.map_config, port=port, unity_log=ulog,
@@ -140,7 +141,11 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
         "model": model, "policy": policy, "episode": ep_idx, "rounds": [], "error": None,
         # Which game played it: Unity's build or the surrogate. Scores from the two are not pooled.
         "env": cfg.backend,
-        "show_impacts": show_impacts,
+        # The observation as built (a prompt pack's `observation` block overrides the run flags).
+        "show_impacts": cenv.obs_config.show_impacts,
+        "info_only_tasks": cenv.obs_config.info_only_tasks,
+        "casework_room_mark": cenv.obs_config.casework_room_mark,
+        "human_parity": cenv.obs_config.human_parity,
            "action_format": "tools",
            "obs_encoding": (obs_encoding if state_only else "json"),
            # K = number of turns the policy sees INCLUDING the current one. K=1 is the legacy

@@ -18,6 +18,7 @@ tasks that share a token are told apart by their game task number (task_tokens).
 from __future__ import annotations
 
 import json
+import math
 from collections import Counter
 from dataclasses import dataclass
 
@@ -29,13 +30,28 @@ class ObsConfig:
     show_impacts              each task choice lists its budget/satisfaction impacts
     mark_unavailable_choices  choices the player's task panel would grey out are marked, with the
                               game's reason (a prompt pack that mentions this sets it)
+    casework_room_mark        with mark_unavailable_choices, also mark a casework choice whose group
+                              does not fit at any one site (the game refuses it but its panel does
+                              not grey it out)
     officer_extras            GUI officers only: people already on their way, pending effects with
                               timing, distances from open sites to landmarks, the motel's per-person
                               rate, and the last two daily reports
+    info_only_tasks           a task with no choices (reports, alerts) is flagged "information only:
+                              nothing to answer" (always on with officer_extras; the benchmark opts in)
+    human_parity              what the Director sees on screen and the compact text otherwise left out
+                              (minimal_v8): the round of the day; each task card's full text and
+                              messages (group sizes, the casework source, the morning report); kitchen
+                              meals and capacity and meals scheduled out; food on its way to each
+                              building; the map (roads, flooded tiles, river, forest, buildings, free
+                              sites); and whether last turn's actions went through. Nothing is
+                              computed that the Director works out alone (fit, reachability).
     """
     show_impacts: bool = True
     mark_unavailable_choices: bool = False
+    casework_room_mark: bool = True
     officer_extras: bool = False
+    info_only_tasks: bool = False
+    human_parity: bool = False
 
 
 # ── building the observation ────────────────────────────────────────────────
@@ -103,16 +119,100 @@ def observe(game_state: dict, actions: list | None = None, config: ObsConfig = O
     if vcap:
         obs["logistics"]["vehicleCapacity"] = vcap
     if actions is not None:
-        obs["available"] = _available(facs, actions)
+        obs["available"] = _available(facs, actions, gs)
     if config.officer_extras:
         _add_officer_extras(obs, gs)
+    if config.human_parity:
+        _add_human_view(obs, gs, names)
     return obs
+
+
+def _add_human_view(obs, gs, names):
+    """ObsConfig.human_parity: the facts on the Director's screen (see ObsConfig)."""
+    obs["humanView"] = True
+    si = gs.get("sessionInfo") or {}
+    if si.get("currentRound") is not None:
+        obs["round"] = si["currentRound"] + 1           # currentRound is 0-based
+        obs["roundsPerDay"] = si.get("roundsPerDay")
+    raw = {f.get("facilityName"): f for f in (gs.get("mapState") or {}).get("facilities", [])}
+    incoming, scheduled = {}, {}
+    for d in (gs.get("logistics") or {}).get("activeDeliveries") or []:
+        if "food" not in str(d.get("cargoType", "")).lower():
+            continue
+        q = d.get("quantity") or 0
+        dest = names.get(d.get("destination"), d.get("destination"))
+        src = names.get(d.get("source"), d.get("source"))
+        incoming[dest] = incoming.get(dest, 0) + q
+        scheduled[src] = scheduled.get(src, 0) + q
+    for f in obs["facilities"]:
+        res = (raw.get(f["name"]) or {}).get("resources") or {}
+        if f.get("type") == "Kitchen":
+            f["foodCap"] = res.get("foodPacksCapacity")
+            if scheduled.get(f["name"]):
+                f["foodScheduled"] = scheduled[f["name"]]
+        elif incoming.get(f["name"]):
+            f["foodIncoming"] = incoming[f["name"]]
+    full = {t["taskId"]: t for t in gs.get("allActiveTasks", [])}
+    for td in obs["tasks"]:
+        t = full.get(td["taskId"]) or {}
+        desc = (t.get("taskDescription") or "").split("|", 1)[0].strip()
+        if desc:
+            td["desc"] = desc
+        msgs = [m.strip() for m in t.get("messages") or [] if m and m.strip()]
+        if msgs:
+            td["messages"] = msgs
+    grid = _map_rows(gs, names)
+    if grid:
+        obs["map"] = grid
+
+
+# Map cells, one character each (the Director's map view in text).
+_MAP_KEY = ("map (north at the top; one character per tile): = road, X flooded road, % flood water, "
+            "~ river, T forest, . land; capital letters are buildings (key below), digits are free "
+            "build sites (a = site 10, b = site 11)")
+
+
+def _map_rows(gs, names):
+    ms = gs.get("mapState") or {}
+    g = ms.get("mapGrid")
+    if not g:
+        return None
+    x0, y0, w, h = g["xMin"], g["yMin"], g["width"], g["height"]
+    cells = {}
+    def xy(kind, src=g):
+        return [(c["x"], c["y"]) for c in src.get(kind) or []]
+    for kind, ch in (("river", "~"), ("forest", "T"), ("roads", "=")):
+        for c in xy(kind):
+            cells[c] = ch
+    roads = set(xy("roads"))
+    for c in xy("floodedTiles", ms.get("floodState") or {}):
+        cells[c] = "X" if c in roads else "%"
+    key = []
+    letters = iter("ABCDEFGHIJKLMNOPQRSUVWYZ")          # T and X are terrain
+    for f in ms.get("facilities") or []:
+        p = f.get("position") or {}
+        if p.get("x") is None:
+            continue
+        ch = next(letters, None)
+        if ch is None:
+            break
+        cells[(math.floor(p["x"]), math.floor(p["y"]))] = ch
+        key.append(f"{ch} {names.get(f.get('facilityName'), f.get('facilityName'))}")
+    for site in ms.get("abandonedSites") or []:
+        p, sid = site.get("position") or {}, site.get("siteId")
+        if p.get("x") is None or sid is None or sid > 35:
+            continue
+        cells[(math.floor(p["x"]), math.floor(p["y"]))] = "0123456789abcdefghijklmnopqrstuvwxyz"[sid]
+    rows = ["".join(cells.get((x, y), ".") for x in range(x0, x0 + w))
+            for y in range(y0 + h - 1, y0 - 1, -1)]
+    return {"rows": rows, "key": key}
 
 
 def _tasks(gs, facs, config):
     names = {f.get("name") for f in facs}
     tokens = task_tokens(gs.get("allActiveTasks", []))
     casework_open = _casework_site_in_use(gs)
+    casework_room = _casework_room(gs) if config.casework_room_mark else None
     tasks = []
     for t in gs.get("allActiveTasks", []):
         choices = []
@@ -120,7 +220,11 @@ def _tasks(gs, facs, config):
             o = {"choiceId": c["choiceId"], "text": c["choiceText"][:200]}
             if config.show_impacts and c.get("impacts"):
                 o["impacts"] = {i["type"]: i["value"] for i in c["impacts"]}
-            why = choice_unavailable(c, casework_open) if config.mark_unavailable_choices else None
+            # The human view marks only what the game's own panel greys out; the casework marks
+            # below it are refusals the panel does not show until the answer is tried.
+            why = (None if not config.mark_unavailable_choices
+                   else choice_unavailable(c, True, None) if config.human_parity
+                   else choice_unavailable(c, casework_open, casework_room))
             if why:
                 o["unavailable"] = why
             if config.officer_extras and c.get("displayIndex"):
@@ -143,11 +247,17 @@ def _tasks(gs, facs, config):
         # Alerts and advisories with no options (TRAIN_REC, WORKER_ADVICE, ALERT_WORKFORCE): there is
         # nothing to answer and they clear on their own. Shown as tasks, officers counted them as
         # tasks they "lost" when they cleared (playtest 2026-10-30).
-        if config.officer_extras and not choices:
+        if (config.officer_extras or config.info_only_tasks) and not choices:
             td["infoOnly"] = True
         if t.get("_owner"):                   # set by the GUI router: the officer who answers it
             td["owner"] = t["_owner"]
             td["mine"] = bool(t.get("_mine"))
+            # How many people/meals it asks for: another officer's task is shown as one line, and
+            # without its size an officer advised closing the empty Casework Bravo while 55
+            # clients waited on casework requests with 23 places free elsewhere (2026-11-16 B).
+            size = max((c.get("deliveryQuantity") or 0 for c in t.get("choices") or []), default=0)
+            if size:
+                td["size"] = size
         if t.get("_repeat"):                  # GUI router: same kind as one this officer answered
             td["repeat"] = True
         tasks.append(td)
@@ -160,21 +270,43 @@ def _tasks(gs, facs, config):
 # unstaffed site is refused too). Without the mark, models answered every Casework Request into
 # that refusal -- 93 refused calls in one qwen3.5:4b game (local benchmark, 2026-10-13).
 _NO_CASEWORK_SITE = "no casework site is in use (one must be built and fully staffed)"
+# The whole group must fit at ONE site (ClientRelocationHandler / IsValidDeliveryDestination: free
+# space, people already walking there counted, >= the group), else the answer is refused. Not
+# flagged, it was the largest refusal in RL (minimal_v7 critic-replay run, step 40: ~50 of ~91
+# refused calls per game were casework groups sent to a full site).
+_NO_CASEWORK_ROOM = ("no casework site has room for all {need} (most free places at one site: "
+                     "{room}); the whole group must fit")
 
 
-def choice_unavailable(c: dict, casework_open: bool) -> str | None:
+def choice_unavailable(c: dict, casework_open: bool, casework_room: int | None = None) -> str | None:
     """Why the player's task panel would grey out choice `c` (None when it is available): the
-    game's own reason, or the missing casework site the game does not flag itself."""
+    game's own reason, or the casework refusal the game does not flag itself. `casework_room` is
+    the most free places at any one operational casework site (_casework_room); None skips the
+    room check."""
     if c.get("feasible") is False:
         return (c.get("unavailableReason") or "cannot be carried out right now")[:140]
-    if not casework_open and c.get("destinationCategory") == "CaseworkSite":
-        return _NO_CASEWORK_SITE
+    if c.get("destinationCategory") == "CaseworkSite":
+        if not casework_open:
+            return _NO_CASEWORK_SITE
+        need = int(c.get("deliveryQuantity") or 0)
+        if casework_room is not None and need > casework_room:
+            return _NO_CASEWORK_ROOM.format(need=need, room=casework_room)
     return None
 
 
 def _casework_site_in_use(gs) -> bool:
     return any(f.get("buildingType") == "CaseworkSite" and f.get("isOperational")
                for f in (gs.get("mapState") or {}).get("facilities", []))
+
+
+def _casework_room(gs) -> int | None:
+    """The most free places at any one operational casework site (capacity - residents - people
+    already on their way), or None when the build exports no capacity for them."""
+    rooms = [f["populationCapacity"] - (f.get("currentPopulation") or 0) - (f.get("incomingPopulation") or 0)
+             for f in (gs.get("mapState") or {}).get("facilities", [])
+             if f.get("buildingType") == "CaseworkSite" and f.get("isOperational")
+             and f.get("populationCapacity") is not None]
+    return max(0, max(rooms)) if rooms else None
 
 
 def _rounds_left(gs):
@@ -204,10 +336,16 @@ def vehicle_capacity(gs):
     return max(caps) if caps else None
 
 
-def _available(facs, actions):
+def _available(facs, actions, gs=None):
     """What can be done this turn, from the enumerated actions (so it never contradicts them).
     needStaff is every built facility still short of workers, by exact name — the valid staff
-    targets; staffNow is the subset staffable from the current free pool."""
+    targets; staffNow is the subset staffable from the current free pool.
+
+    With `gs`, staffNow follows the executor's own rule (cora.actions.staff_plan: the WHOLE
+    requirement, from the free trained/untrained pool) and shows that full need. The game also
+    enumerates partial assignments, which the executor refuses; listing their size ("Casework
+    Bravo:3" against a need of 4) taught the RL policy to call staff(count=3) into that refusal
+    (minimal_v7 critic-replay run, step 40: ~2.7 refused staff calls a game)."""
     need_staff = {}
     for f in facs:
         if f.get("status") in ("NeedWorker", "InUse"):
@@ -238,6 +376,14 @@ def _available(facs, actions):
         elif t == "resource_transfer":
             tr = a.get("transfer", {})
             transfers.add((tr.get("resource_type"), tr.get("source_facility"), tr.get("destination_facility")))
+    if gs is not None:
+        from cora.actions import staff_plan, staffing_need
+        wf = gs.get("workforceState") or {}
+        free_tr, free_un = wf.get("freeTrainedWorkers", 0) or 0, wf.get("freeUntrainedWorkers", 0) or 0
+        staff_now = {f["facilityName"]: staffing_need(f)
+                     for f in (gs.get("mapState") or {}).get("facilities", [])
+                     if f.get("facilityName") and staffing_need(f) > 0
+                     and staff_plan(f, free_tr, free_un) is not None}
     return {"hire": sorted(hire_kinds), "trainUntrainedMax": train_max, "needStaff": need_staff,
             "staffNow": staff_now, "buildSites": sorted(build_sites),
             "transfers": [{"resource": r, "from": s, "to": d}
@@ -383,7 +529,8 @@ def render(obs: dict, prev: dict | None = None) -> str:
     shows only what changed since that observation (+new ~changed -removed); everything actionable
     stays in full. Officer extras, when present, follow the main block."""
     facilities = render_facilities_delta(obs, prev) if prev else _facility_lines(obs)
-    text = "\n".join(_scalar_lines(obs) + facilities + _task_lines(obs) + _available_lines(obs))
+    text = "\n".join(_last_turn_lines(obs) + _scalar_lines(obs) + facilities + _map_lines(obs)
+                     + _task_lines(obs) + _available_lines(obs))
     extras = _officer_extra_lines(obs)
     if text and extras:
         text += "\n" + "\n".join(extras)
@@ -414,16 +561,24 @@ def _num0(d, key):
 
 def _scalar_lines(obs):
     g = obs.get
-    L = [f"day {g('day')} | budget {g('budget')} | satisfaction {g('satisfaction')} | roundsLeft {g('roundsLeft')}"
+    when = (f"day {g('day')} round {g('round')} of {g('roundsPerDay')}" if g("round") is not None
+            else f"day {g('day')}")
+    L = [f"{when} | budget {g('budget')} | satisfaction {g('satisfaction')} | roundsLeft {g('roundsLeft')}"
          + (f" | motelDailyCost {obs['motelDailyCost']}" if obs.get("motelDailyCost") else "")]
     if obs.get("clock"):
         L.append(obs["clock"])
     w = obs.get("workers", {})
-    L.append(f"workers: freeTrained {_num0(w, 'freeTrained')} freeUntrained {_num0(w, 'freeUntrained')} "
-             f"arrivingTrained {_num0(w, 'arrivingTrained')} arrivingUntrained {_num0(w, 'arrivingUntrained')} "
-             f"working {_num0(w, 'working')} inTraining {_num0(w, 'inTraining')}"
-             + (f" (free units: {2 * _num0(w, 'freeTrained') + _num0(w, 'freeUntrained')})"
-                if obs.get("officer") else ""))
+    if obs.get("officer"):
+        # Plain words for the GUI officers: they quoted the field names to the Director ("3
+        # untrained idle (freeUntrained 3, freeTrained 0, inTraining 0)", 2026-11-16 playtest).
+        L.append(f"workers: {_num0(w, 'freeTrained')} trained and {_num0(w, 'freeUntrained')} untrained free "
+                 f"(free units: {2 * _num0(w, 'freeTrained') + _num0(w, 'freeUntrained')}); "
+                 f"{_num0(w, 'arrivingTrained')} trained and {_num0(w, 'arrivingUntrained')} untrained "
+                 f"hired, not yet arrived; {_num0(w, 'working')} working; {_num0(w, 'inTraining')} in training")
+    else:
+        L.append(f"workers: freeTrained {_num0(w, 'freeTrained')} freeUntrained {_num0(w, 'freeUntrained')} "
+                 f"arrivingTrained {_num0(w, 'arrivingTrained')} arrivingUntrained {_num0(w, 'arrivingUntrained')} "
+                 f"working {_num0(w, 'working')} inTraining {_num0(w, 'inTraining')}")
     lg = obs.get("logistics", {}) or {}
     cap = lg.get("vehicleCapacity")
     L.append(f"logistics: vehiclesFree {_num0(lg, 'vehiclesFree')}" + (f" vehicleLoad {cap}" if cap else ""))
@@ -450,10 +605,15 @@ def _legend(obs):
 
 def _facility_row(f):
     site = f.get("site")
+    # Human view: a kitchen's food reads meals/capacity (it holds no people), and food already on
+    # its way is shown as the facility panel shows it.
+    food = f"{f.get('food', 0)}/{f['foodCap']}" if f.get("foodCap") else f"{f.get('food', 0)}"
+    extra = "".join([f" ({f['foodScheduled']} meals scheduled out)" if f.get("foodScheduled") else "",
+                     f" ({f['foodIncoming']} meals on the way)" if f.get("foodIncoming") else ""])
     return (f"{f.get('name')} {f.get('type')} {f.get('status') or 'Passive'} "
-            f"{f.get('workers', 0)}/{f.get('needWorkers', 0)} {f.get('food', 0)} "
+            f"{f.get('workers', 0)}/{f.get('needWorkers', 0)} {food} "
             f"{f.get('pop', 0)}{'+' + str(f['incoming']) if f.get('incoming') else ''}/{f.get('cap', 0)} "
-            f"{'-' if site is None or site < 0 else site}")
+            f"{'-' if site is None or site < 0 else site}{extra}")
 
 
 def _facility_lines(obs):
@@ -465,7 +625,30 @@ def _facility_lines(obs):
 
 def _facility_state(f):
     return (f.get("status"), f.get("workers", 0), f.get("needWorkers", 0),
-            f.get("food", 0), f.get("pop", 0), f.get("cap", 0), f.get("incoming", 0))
+            f.get("food", 0), f.get("pop", 0), f.get("cap", 0), f.get("incoming", 0),
+            f.get("foodScheduled", 0), f.get("foodIncoming", 0))
+
+
+def _map_lines(obs):
+    m = obs.get("map")
+    if not m:
+        return []
+    return [_MAP_KEY + ":"] + ["  " + r for r in m["rows"]] + ["  key: " + ", ".join(m["key"])]
+
+
+def _last_turn_lines(obs):
+    """Whether last turn's actions went through, as the Director sees each click land or not."""
+    calls = obs.get("lastTurn")
+    if calls is None:
+        return []
+    if not calls:
+        return ["last turn: no actions"]
+    out = []
+    for c in calls:
+        what = c.get("summary") or f"{c.get('tool')} {json.dumps(c.get('args') or {}, separators=(',', ':'))}"
+        out.append(f"{what}: " + ("done" if c.get("status") == "executed"
+                                  else f"NOT done ({c.get('reason') or c.get('status')})"))
+    return ["last turn: " + "; ".join(out)]
 
 
 def render_facilities_delta(obs, prev):
@@ -503,6 +686,10 @@ def _task_lines(obs, full=False):
         L.append(f"  [{t.get('token') or task_token(t)}] {t.get('type')} \"{t.get('title')}\" "
                  f"{t.get('affects', '')} ({t.get('roundsLeft')} left{expiring})"
                  + (f" — answered by {t['owner']}" if t.get("owner") and not t.get("infoOnly") else ""))
+        if t.get("desc") and obs.get("humanView"):
+            L.append(f"    {t['desc']}")
+        for msg in t.get("messages") or []:
+            L.append("    " + " ".join(msg.split()))
         if t.get("infoOnly"):
             L.append("    information only: no options, nothing to answer; it clears on its own")
         if t.get("repeat"):
@@ -518,7 +705,9 @@ def _task_lines(obs, full=False):
     if others:
         L.append("  other officers' tasks (get_tasks shows their options):")
         L += [f"  [{t.get('token') or task_token(t)}] \"{t.get('title')}\" ({t.get('roundsLeft')} left)"
-              f" — {t['owner']}" for t in others]
+              + (f", {t['size']} {'meals' if 'food' in str(t.get('title')).lower() else 'people'}"
+                 if t.get("size") else "")
+              + f" — {t['owner']}" for t in others]
     return L
 
 
@@ -637,7 +826,7 @@ def _officer_extra_lines(obs):
             f"{r.get('expiredTasks')} expired; food made {r.get('foodProduced')} delivered "
             f"{r.get('foodDelivered')}{eaten} wasted {r.get('foodWasted')} (all food left at day's end, "
             f"kitchens included); shelter occupancy "
-            f"{round((r.get('shelterOccupancyRate') or 0) * 100)}%; idle workers {r.get('idleWorkers')}; "
+            f"{round(r.get('shelterOccupancyRate') or 0)}%; idle workers {r.get('idleWorkers')}; "
             f"budget {int(r.get('startingBudget') or 0)} -> {int(r.get('endingBudget') or 0)} "
             f"(spent {int(r.get('budgetSpent') or 0)}, received {int(r.get('budgetReceived') or 0)}); "
             f"satisfaction {'+' if sc >= 0 else ''}{round(sc, 1)}")
@@ -648,6 +837,9 @@ def _officer_extra_lines(obs):
 
 # Unavailable choices are marked: without it officers picked choices Unity had already greyed
 # out ("All routes to the motel are blocked by flooding"), ~30 rejections in the 2026-10-30 playtest.
+# The casework fit is marked too: unmarked, officers recommended casework sends the game then
+# refused for room ("option 1 sends them to Casework Alpha", 31 clients, 23 free: 2026-11-16
+# playtests A and C).
 OFFICER = ObsConfig(officer_extras=True, mark_unavailable_choices=True)
 
 _EMPTY = {"all": "(no observation available)", "facilities": "(no facilities built yet)",

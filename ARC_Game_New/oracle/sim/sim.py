@@ -35,6 +35,7 @@ Segment 3 is skipped deliberately in TaskSystem.OnRoundChanged; it is not an off
 """
 from __future__ import annotations
 
+import math
 from .clients import ClientTracker
 from .economy import C as _ECON_C, Economy
 from .flood import FloodState, update_flood
@@ -2033,8 +2034,80 @@ def _daily_report(w: World) -> None:
     w.generated_specs[w.tasks.next_id] = (
         title, "Weather Report", {"taskId": "", "taskTitle": title,
                                   "taskType": "Alert", "taskTag": "None", "choices": [],
-                                  "taskDescription": "Today's weather and flood outlook"})
+                                  "taskDescription": "Today's weather and flood outlook",
+                                  # The two messages the player reads on the report card.
+                                  "messages": [_report_summary(w), _report_outlook(w)]})
     w.tasks.next_id += 1
+
+
+# WeatherReportSystem.GenerateSituationSummary / GenerateActionableOutlook, text for text: what the
+# Director reads on the morning report card (the GUI shows it; the benchmark observation renders it).
+_REPORT_WEATHER = {
+    "Sunny": "\u2600\ufe0f Skies are clear, no rain expected today.",
+    "SmallRain": "\U0001f326\ufe0f Light rain today. A few low areas may flood.",
+    "MediumRain": "\U0001f327\ufe0f Steady rain today. Flooding is likely to spread.",
+    "HeavyRain": "\U0001f327\ufe0f Heavy rain today. Flooding will get worse.",
+    "Storm": "\u26c8\ufe0f A storm is moving in. Expect severe flooding and new emergencies.",
+}
+
+
+def _flood_affected_buildings(w) -> int:
+    """WeatherReportSystem.CountFloodAffectedFacilities: every building, prebuilt ones included,
+    with a flooded tile in the 3x3 square around its position (IsFloodAffected)."""
+    tiles = w.flood.tiles
+    if not tiles:
+        return 0
+    pos = w._positions()
+    n = 0
+    for b in w.economy.buildings:
+        p = pos.get(b["name"])
+        if p is None:
+            continue
+        cx, cy = math.floor(p[0]), math.floor(p[1])
+        if any(_pack_cell(cx + dx, cy + dy) in tiles for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+            n += 1
+    return n
+
+
+def _report_summary(w) -> str:
+    s = "Morning. "
+    if w.weather in _REPORT_WEATHER:
+        s += _REPORT_WEATHER[w.weather] + "\n"
+    tiles = len(w.flood.tiles)
+    affected = _flood_affected_buildings(w)
+    word = "shelter" if affected == 1 else "shelters"
+    if tiles == 0:
+        s += "\u2705 All areas are clear.\n"
+    elif tiles <= 10:
+        s += "\u26a0\ufe0f Flooding is limited to a small area."
+        s += f" {affected} {word} have less capacity." if affected > 0 else " No shelters are affected."
+        s += "\n"
+    elif tiles <= 20:
+        s += "\u26a0\ufe0f Flooding is spreading through several neighborhoods."
+        if affected > 0:
+            s += f" {affected} {word} flooded, displaced residents need housing."
+        s += "\n"
+    else:
+        s += "\U0001f6a8 Much of the city is underwater."
+        if affected > 0:
+            s += f" {affected} {word} flooded, many residents need housing now."
+        s += "\n"
+    return s
+
+
+def _report_outlook(w) -> str:
+    rain = RAIN_INTENSITY.get(w.weather, 0.0)
+    tiles = len(w.flood.tiles)
+    s = "Today's focus:\n"
+    if rain > 0.6 or tiles > 20:
+        s += "\u2022 Expect rescue and evacuation calls.\n\u2022 Open extra capacity if you can.\n"
+    elif rain > 0.3 or tiles > 0:
+        s += "\u2022 Watch shelter capacity closely.\n"
+        if tiles > 0:
+            s += "\u2022 Some roads may be blocked, plan deliveries around flooded areas.\n"
+    else:
+        s += "\u2022 Conditions are calm. Good day to train staff or restock supplies.\n"
+    return s
 
 
 def step_round(w: World, marks=None, on_flood_enter=None, arrivals=()) -> None:

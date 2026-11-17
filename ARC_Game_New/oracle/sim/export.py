@@ -24,6 +24,7 @@ import oracle.sim.sim as S
 FEASIBILITY = os.environ.get("CORA_SIM_FEASIBILITY", "1") != "0"
 EXPORT_VERSION = 2 if FEASIBILITY else 1
 from .economy import C as _C, REQUIRED_WORKFORCE
+from .floodmap import unpack
 
 # ── the TaskData assets: text templates and the choice fields the RPC export lacks ──────
 
@@ -426,6 +427,8 @@ def _task(w, tid, task):
             "taskDescription": _resolve(desc, plain, food_amount, pop_amount),
             "taskType": spec.get("taskType") or task.task_type,
             "affectedFacility": affected, "roundsRemaining": task.rounds_remaining,
+            # The card's message lines (agentMessages); the morning report's text lives here.
+            "messages": list(spec.get("messages") or []),
             "choices": choices}
 
 
@@ -436,6 +439,48 @@ def _tasks(w):
             continue
         out.append(_task(w, tid, task))
     return out
+
+
+def _cells(tiles) -> list:
+    """GridCell lists, ordered as TaskSystem.Cells orders them (x, then y)."""
+    return [{"x": x, "y": y} for x, y in sorted(tiles)]
+
+
+def _flood_state(w) -> dict:
+    """TaskSystem.GetFloodState (isActive, waterLevel = flooded tile count), plus the flooded tiles
+    themselves: what the player sees drawn on the map."""
+    tiles = [unpack(p) for p in w.flood.tiles]
+    return {"isActive": bool(tiles), "affectedRoads": len(w.flooded_road_cells()), "blockedRoutes": [],
+            "waterLevel": float(len(tiles)), "floodedTiles": _cells(tiles)}
+
+
+_MAP_GRID = {}
+
+
+def _map_grid(w) -> dict:
+    """TaskSystem.GetMapGrid: bounds, river, forest (the blocking tiles that slow a flood) and road
+    cells. Cached per terrain."""
+    key = id(w.fmap)
+    if key not in _MAP_GRID:
+        m = w.fmap
+        _MAP_GRID[key] = {"xMin": m.x_min, "yMin": m.y_min, "width": m.width, "height": m.height,
+                          "river": _cells(unpack(p) for p in m.river),
+                          "forest": _cells(unpack(p) for p in m.blocking_tiles),
+                          "roads": _cells(S.roads.ROAD_CELLS)}
+    return _MAP_GRID[key]
+
+
+def _active_deliveries(w) -> list:
+    """TaskSystem.GetLogisticsState's activeDeliveries, food only (people walk): every live kitchen
+    order, plus those unloading on the export frame (they still hold their reservations)."""
+    orders = list(w.tasks.food_orders())
+    for p in _unloading(w):
+        tag = str(p[2] or "")
+        if tag.startswith("__food__") and "|" in tag:
+            dest, kitchen = tag[8:].split("|", 1)
+            orders.append((dest, kitchen, p[1]))
+    return [{"deliveryId": 0, "cargoType": "FoodPacks", "quantity": int(q), "source": k,
+             "destination": d, "status": "Active", "progress": 0.5} for d, k, q in orders]
 
 
 # ── the payload ────────────────────────────────────────────────────────────────────────
@@ -461,13 +506,13 @@ def game_state(w) -> dict:
         "allActiveTasks": _tasks(w),
         "mapState": {"facilities": facs, "vehicles": vehicles,
                      "totalPopulation": sum(f["currentPopulation"] for f in facs),
-                     "floodState": {"isActive": True, "affectedRoads": 0, "blockedRoutes": [],
-                                    "waterLevel": 0.0},
+                     "floodState": _flood_state(w),
+                     "mapGrid": _map_grid(w),
                      "abandonedSites": sites},
         "logistics": {"pendingRelocations": walks, "availableVehicles": idle,
                       "vehiclesInTransit": sum(1 for v in vehicles if v["vehicleStatus"] == "InTransit"),
                       "damagedVehicles": sum(1 for v in vehicles if v["vehicleStatus"] == "Damaged"),
-                      "activeDeliveries": []},
+                      "activeDeliveries": _active_deliveries(w)},
         "workforceState": _workforce(e),
         "constructionState": {
             "availableSites": sites,
