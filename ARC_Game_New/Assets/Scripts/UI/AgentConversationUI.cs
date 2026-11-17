@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GameActions;
 
-public class AgentConversationUI : MonoBehaviour
+public partial class AgentConversationUI : MonoBehaviour
 {
     public static AgentConversationUI Instance { get; private set; }
 
@@ -100,6 +100,7 @@ public class AgentConversationUI : MonoBehaviour
     /// control to record WHO the tester was talking to when the exchange went badly.</summary>
     public string CurrentOfficerName()
     {
+        if (currentSelectedAgent == TeamChannel) return "Team";
         string slot = currentSelectedAgent.ToString();
         string name;
         if (WebSocketManager.OfficerRoster != null
@@ -235,6 +236,17 @@ public class AgentConversationUI : MonoBehaviour
     {
         SetupUI();
 
+        // The game is mouse-driven, but the EventSystem ships with keyboard navigation on and the
+        // Input Manager maps W/A/S/D + arrows to Move and Return/Enter/Space to Submit. Whenever a
+        // chat input was selected but not focused (after a send, or a click that had not activated
+        // it yet), the player's keystrokes became UI navigation: letters moved the selection onto a
+        // neighbouring button and the next space or Return clicked it -- the Workers panel opening
+        // by itself mid-sentence, the thread switching, the typed text going nowhere. No control in
+        // the game is designed for keyboard navigation, so turn it off. Typing into a FOCUSED field
+        // is unaffected: TMP_InputField reads keys in OnUpdateSelected, not through navigation.
+        if (UnityEngine.EventSystems.EventSystem.current != null)
+            UnityEngine.EventSystems.EventSystem.current.sendNavigationEvents = false;
+
         if (expandedPanel != null)
         {
             expandedPanel.gameObject.SetActive(true);
@@ -361,6 +373,7 @@ public class AgentConversationUI : MonoBehaviour
             // fresh set of options, so make that explicit in the prompt text.
             if (playerInputField.placeholder is TMP_Text ph)
                 ph.text = "Ask me for different options…";
+            SetupMentionInput();
         }
 
         if (agentBarImage != null && DefaultAgentBarImage != null)
@@ -380,7 +393,7 @@ public class AgentConversationUI : MonoBehaviour
             Debug.Log($"Agent conversation panel {(isExpanded ? "expanding" : "collapsing")}");
         GameLogPanel.Instance?.LogUIInteraction("agent_info",
             isExpanded ? "conversation_expanded" : "conversation_collapsed",
-            $"agent={currentSelectedAgent}");
+            $"agent={SlotName(currentSelectedAgent)}");
     }
 
     IEnumerator AnimateExpand(bool expand)
@@ -422,6 +435,7 @@ public class AgentConversationUI : MonoBehaviour
         {
             RefreshHistoricalTasks();
             DisplayLatestConversation();
+            FocusChatInput();
         }
         else
         {
@@ -441,12 +455,13 @@ public class AgentConversationUI : MonoBehaviour
             isExpanded = false;
             StartCoroutine(AnimateExpand(false));
             GameLogPanel.Instance?.LogUIInteraction("agent_info",
-                "conversation_collapsed", $"agent={agent}");
+                "conversation_collapsed", $"agent={SlotName(agent)}");
             return;
         }
 
         currentSelectedAgent = agent;
         viewingChat = true;            // an officer always opens on its chat
+        UpdateInputForChannel();
         currentSelectedTask = null;
         HideNewMessagePopup();
 
@@ -460,6 +475,7 @@ public class AgentConversationUI : MonoBehaviour
         {
             RefreshHistoricalTasks();
             DisplayLatestConversation();
+            FocusChatInput();
         }
 
         UpdateAgentButtons();
@@ -467,7 +483,7 @@ public class AgentConversationUI : MonoBehaviour
         if (showDebugInfo)
             Debug.Log($"Selected agent: {agent}");
         GameLogPanel.Instance?.LogUIInteraction("agent_info",
-            "agent_selected", $"agent={agent}");
+            "agent_selected", $"agent={SlotName(agent)}");
     }
     
     void UpdateAgentButtons()
@@ -482,6 +498,8 @@ public class AgentConversationUI : MonoBehaviour
             isExpanded && currentSelectedAgent == TaskOfficer.WorkforceService ? activeAgentColor : inactiveAgentColor);
         SetButtonColor(externalRelationshipButton,
             isExpanded && currentSelectedAgent == TaskOfficer.ExternalRelationship ? activeAgentColor : inactiveAgentColor);
+        SetButtonColor(teamButton,
+            isExpanded && currentSelectedAgent == TeamChannel ? activeAgentColor : inactiveAgentColor);
     }
     
     void UpdateExpandButtonSprite(bool expanded)
@@ -518,7 +536,7 @@ public class AgentConversationUI : MonoBehaviour
             Debug.Log($"Refreshed historical tasks for {currentSelectedAgent}: {currentAgentTasks.Count} tasks");
 
         GameLogPanel.Instance?.LogUIInteraction(
-            $"Agent task list refreshed | agent={currentSelectedAgent} | count={currentAgentTasks.Count} | " +
+            $"Agent task list refreshed | agent={SlotName(currentSelectedAgent)} | count={currentAgentTasks.Count} | " +
             $"tasks={string.Join(";", currentAgentTasks.Select(t => $"[{t.taskId}]{t.taskTitle}:{t.status}"))}");
     }
     
@@ -640,7 +658,7 @@ public class AgentConversationUI : MonoBehaviour
         if (showDebugInfo)
             Debug.Log($"Selected historical task: {task.taskTitle}");
         GameLogPanel.Instance?.LogUIInteraction("agent_info", "historical_task_viewed",
-            $"agent={currentSelectedAgent} | task=[{task.taskType}] {task.taskTitle} | status={task.status}");
+            $"agent={SlotName(currentSelectedAgent)} | task=[{task.taskType}] {task.taskTitle} | status={task.status}");
     }
     
     /// <summary>Render the current view: the selected task if the player chose one, otherwise
@@ -660,8 +678,11 @@ public class AgentConversationUI : MonoBehaviour
         ClearConversation();
         DisplayConversationHistory(currentSelectedAgent);
         if (!HasConversationHistory(currentSelectedAgent))
-            DisplaySystemMessage("No messages yet. Your officer's messages and proposals appear here; "
-                                 + "tasks are listed on the left.");
+            emptyStateBubble = DisplaySystemMessage(currentSelectedAgent == TeamChannel
+                ? "No team messages yet. A post here goes to every officer; start it with @ and a "
+                  + "name (@Food) to ask just that officer."
+                : "No messages yet. Your officer's messages and proposals appear here; "
+                  + "tasks are listed on the left.");
         MarkChatRead(currentSelectedAgent);
 
         // Re-add the waiting bubble last if this officer is still generating.
@@ -673,7 +694,7 @@ public class AgentConversationUI : MonoBehaviour
         viewingChat = true;
         currentSelectedTask = null;
         DisplayLatestConversation();
-        GameLogPanel.Instance?.LogUIInteraction("agent_info", "chat_viewed", $"agent={currentSelectedAgent}");
+        GameLogPanel.Instance?.LogUIInteraction("agent_info", "chat_viewed", $"agent={SlotName(currentSelectedAgent)}");
     }
 
     void CreateChatEntryButton()
@@ -685,7 +706,7 @@ public class AgentConversationUI : MonoBehaviour
         buttonObj.transform.SetAsFirstSibling();
         TextMeshProUGUI label = buttonObj.GetComponentInChildren<TextMeshProUGUI>();
         if (label != null)
-            label.text = unreadChat.Contains(currentSelectedAgent) ? "<b>General Chat (new)</b>" : "<b>General Chat</b>";
+            label.text = unreadChat.Contains(currentSelectedAgent) ? $"<b>{ChatEntryName()} (new)</b>" : $"<b>{ChatEntryName()}</b>";
         Button b = buttonObj.GetComponent<Button>();
         if (b != null) b.onClick.AddListener(SelectChat);
         currentHistoricalTaskButtons.Add(buttonObj);
@@ -701,7 +722,7 @@ public class AgentConversationUI : MonoBehaviour
         if (officer == currentSelectedAgent && chatEntryButton != null)
         {
             var label = chatEntryButton.GetComponentInChildren<TextMeshProUGUI>();
-            if (label != null) label.text = "<b>General Chat (new)</b>";
+            if (label != null) label.text = $"<b>{ChatEntryName()} (new)</b>";
         }
     }
 
@@ -745,6 +766,7 @@ public class AgentConversationUI : MonoBehaviour
             case TaskOfficer.LodgingMassCare:      return lodgingMassCareButton;
             case TaskOfficer.WorkforceService:     return workforceServiceButton;
             case TaskOfficer.ExternalRelationship: return externalRelationshipButton;
+            case TeamChannel:                      return teamButton;
             default:                               return null;
         }
     }
@@ -837,7 +859,7 @@ public class AgentConversationUI : MonoBehaviour
         if (!isExpanded || !viewingChat || !generatingOfficers.Contains(currentSelectedAgent)) return;
 
         typingIndicatorItem = CreateTypingIndicator(currentSelectedAgent);
-        StartCoroutine(ScrollToBottomCoroutine());
+        if (!restoringScroll) StartCoroutine(ScrollToBottomCoroutine());
     }
 
     // Build the waiting bubble by reusing the agent-message prefab (so it matches
@@ -994,6 +1016,7 @@ public class AgentConversationUI : MonoBehaviour
     void InstantiatePlayerMessage(string content)
     {
         if (playerMessagePrefab == null || conversationContent == null) return;
+        DropEmptyState();
         GameObject item = Instantiate(playerMessagePrefab, conversationContent);
         TextMeshProUGUI text = item.GetComponentInChildren<TextMeshProUGUI>();
         if (text != null) text.text = content;
@@ -1010,7 +1033,7 @@ public class AgentConversationUI : MonoBehaviour
     {
         if (officer != currentSelectedAgent || !isExpanded) return;
         RefreshHistoricalTasks();
-        DisplayLatestConversation();
+        RedrawKeepingScroll();
     }
 
     /// <summary>
@@ -1103,7 +1126,7 @@ public class AgentConversationUI : MonoBehaviour
         localSelectedChoice = null;
 
         GameLogPanel.Instance?.LogUIInteraction(
-            $"Agent conversation showing task | agent={currentSelectedAgent} | task=[{task.taskType}] {task.taskTitle} | status={task.status}");
+            $"Agent conversation showing task | agent={SlotName(currentSelectedAgent)} | task=[{task.taskType}] {task.taskTitle} | status={task.status}");
         GameLogPanel.Instance?.LogTaskEvent(TaskDetailUI.SerializeTaskContent(task));
 
         bool isActive = task.status == TaskStatus.Active;
@@ -1221,7 +1244,7 @@ public class AgentConversationUI : MonoBehaviour
         if (choice == null || currentSelectedTask == null || TaskSystem.Instance == null)
         {
             GameLogPanel.Instance?.LogUIInteraction(
-                $"Preview route clicked | agent={currentSelectedAgent} | task={currentSelectedTask?.taskTitle ?? "none"} | choice={choice?.choiceText ?? "none"} | source=unresolved | destination=unresolved");
+                $"Preview route clicked | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask?.taskTitle ?? "none"} | choice={choice?.choiceText ?? "none"} | source=unresolved | destination=unresolved");
             return;
         }
         if (choice.deliveryCargoType == ResourceType.FoodPacks && choice.triggersDelivery && !choice.immediateDelivery
@@ -1231,7 +1254,7 @@ public class AgentConversationUI : MonoBehaviour
             MonoBehaviour foodDest = TaskSystem.Instance.FindTriggeringFacility(currentSelectedTask);
 
             GameLogPanel.Instance?.LogUIInteraction(
-                $"Preview route clicked | agent={currentSelectedAgent} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
+                $"Preview route clicked | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
                 $"sources={(plan.Count > 0 ? string.Join(",", plan.Select(p => p.kitchen.name)) : "unresolved")} | destination={foodDest?.name ?? "unresolved"}");
 
             if (plan.Count == 0 || foodDest == null)
@@ -1268,7 +1291,7 @@ public class AgentConversationUI : MonoBehaviour
                 currentSelectedTask, toShelter, toMotel, filterByPath: !choice.immediateDelivery);
 
             GameLogPanel.Instance?.LogUIInteraction(
-                $"Preview route clicked | agent={currentSelectedAgent} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
+                $"Preview route clicked | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
                 $"source={popSource?.name ?? "unresolved"} | destination={popDest?.name ?? "unresolved"}");
 
             if (popSource == null || popDest == null)
@@ -1294,7 +1317,7 @@ public class AgentConversationUI : MonoBehaviour
         MonoBehaviour dest   = TaskSystem.Instance.DetermineChoiceDeliveryDestination(choice, triggeringFacility);
 
         GameLogPanel.Instance?.LogUIInteraction(
-            $"Preview route clicked | agent={currentSelectedAgent} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
+            $"Preview route clicked | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask.taskTitle} | choice={choice.choiceText} | " +
             $"source={source?.name ?? "unresolved"} | destination={dest?.name ?? "unresolved"}");
 
         if (source == null || dest == null)
@@ -1397,7 +1420,7 @@ public class AgentConversationUI : MonoBehaviour
     void OnConfirmButtonClicked()
     {
         GameLogPanel.Instance?.LogUIInteraction(
-            $"Confirm button clicked | agent={currentSelectedAgent} | task={currentSelectedTask?.taskTitle ?? "none"} | choice={localSelectedChoice?.choiceText ?? "none"}");
+            $"Confirm button clicked | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask?.taskTitle ?? "none"} | choice={localSelectedChoice?.choiceText ?? "none"}");
 
         // Continuous-agent inline proposals have no backing GameTask — if one is
         // selected, the panel Confirm executes it directly.
@@ -1436,7 +1459,18 @@ public class AgentConversationUI : MonoBehaviour
         DisplayLatestConversation();
     }
     
-    void DisplaySystemMessage(string message)
+    // The "No messages yet" note on an empty chat; dropped when the first real bubble lands.
+    GameObject emptyStateBubble;
+
+    void DropEmptyState()
+    {
+        if (emptyStateBubble == null) return;
+        currentConversationItems.Remove(emptyStateBubble);
+        Destroy(emptyStateBubble);
+        emptyStateBubble = null;
+    }
+
+    GameObject DisplaySystemMessage(string message)
     {
         GameObject messageItem = Instantiate(agentMessagePrefab, conversationContent);
         NormalizeBubbleRect(messageItem);
@@ -1456,6 +1490,7 @@ public class AgentConversationUI : MonoBehaviour
             }
         }
         currentConversationItems.Add(messageItem);
+        return messageItem;
     }
     
     Sprite GetOfficerAvatar(TaskOfficer officer)
@@ -1475,6 +1510,7 @@ public class AgentConversationUI : MonoBehaviour
     
     void DisplayAgentMessage(AgentMessage message)
     {
+        DropEmptyState();
         GameObject messageItem = Instantiate(agentMessagePrefab, conversationContent);
         NormalizeBubbleRect(messageItem);
         AgentMessageUI messageUI = messageItem.GetComponent<AgentMessageUI>();
@@ -1509,7 +1545,7 @@ public class AgentConversationUI : MonoBehaviour
     void OnFacilityLinkClicked(string facilityObjectName)
     {
         GameLogPanel.Instance?.LogUIInteraction(
-            $"Facility link clicked in conversation | agent={currentSelectedAgent} | task={currentSelectedTask?.taskTitle ?? "none"} | facility={facilityObjectName}");
+            $"Facility link clicked in conversation | agent={SlotName(currentSelectedAgent)} | task={currentSelectedTask?.taskTitle ?? "none"} | facility={facilityObjectName}");
         StartCoroutine(PeekAtFacility(facilityObjectName, currentSelectedTask));
     }
 
@@ -1624,7 +1660,7 @@ public class AgentConversationUI : MonoBehaviour
 
     public void OnNewMessagePopupClicked()
     {
-        GameLogPanel.Instance?.LogUIInteraction($"New message popup clicked | agent={currentSelectedAgent}");
+        GameLogPanel.Instance?.LogUIInteraction($"New message popup clicked | agent={SlotName(currentSelectedAgent)}");
         HideNewMessagePopup();
         ScrollToBottom();
     }
@@ -1638,6 +1674,7 @@ public class AgentConversationUI : MonoBehaviour
     
     IEnumerator ScrollToBottomCoroutine()
     {
+        followBottom = true;
         yield return new WaitForEndOfFrame();
         Canvas.ForceUpdateCanvases();
         yield return new WaitForEndOfFrame();
@@ -1660,7 +1697,10 @@ public class AgentConversationUI : MonoBehaviour
             string who = string.IsNullOrEmpty(fromName)
                        ? fromOfficer.Value.ToString()
                        : fromName;
-            content = $"<b>From: {who}</b>\n{content}";
+            // In the team chat every line is from someone, so it reads as a name, not "From:".
+            content = officer == TeamChannel
+                    ? $"<b>{who}</b>\n{HighlightMentions(content)}"
+                    : $"<b>From: {who}</b>\n{content}";
         }
 
         // Persist to per-officer history first so tab switches can replay it.
@@ -1678,6 +1718,8 @@ public class AgentConversationUI : MonoBehaviour
         // Create agent message in conversation
         if (agentMessagePrefab != null && conversationContent != null)
         {
+            DropEmptyState();
+            bool wasAtBottom = followBottom;
             GameObject messageItem = Instantiate(agentMessagePrefab, conversationContent);
             NormalizeBubbleRect(messageItem);
             AgentMessageUI messageUI = messageItem.GetComponent<AgentMessageUI>();
@@ -1699,7 +1741,10 @@ public class AgentConversationUI : MonoBehaviour
             }
 
             currentConversationItems.Add(messageItem);
-            StartCoroutine(ScrollToBottomCoroutine());
+            // Follow the conversation only if the reader is at the bottom; someone reading
+            // further up gets the "new message" pill instead of being pulled away.
+            if (wasAtBottom) StartCoroutine(ScrollToBottomCoroutine());
+            else ShowNewMessagePopup(1);
 
             if (showDebugInfo)
                 Debug.Log($"Added {messageType} message from {officer}: {content}");
@@ -1713,7 +1758,10 @@ public class AgentConversationUI : MonoBehaviour
     // answer (autonomy_decision) and later reports the outcome (autonomy_update).
 
     /// <summary>Called by WebSocketManager for an autonomy_proposal frame.</summary>
-    public void AddAutonomyProposal(TaskOfficer officer, AutonomyProposalMessage msg)
+    /// <param name="from">The officer asking, when the card is shown in another chat (the
+    /// Team tab): its face goes on the card.</param>
+    public void AddAutonomyProposal(TaskOfficer officer, AutonomyProposalMessage msg,
+                                    TaskOfficer? from = null)
     {
         if (msg == null) return;
         AppendHistory(officer, new ConversationEntry
@@ -1722,7 +1770,7 @@ public class AgentConversationUI : MonoBehaviour
             autonomy = msg,
             autonomyStatus = "pending",
             autonomyContext = msg.context,
-            avatar = GetOfficerAvatar(officer),
+            avatar = GetOfficerAvatar(from ?? officer),
         });
         GameLogPanel.Instance?.LogUIInteraction("agent_info", "autonomy_card_shown",
             $"agent={msg.agent_name} | proposal={msg.proposal_id} | tool={msg.tool} {msg.args_display} | when={msg.context}");
@@ -1759,7 +1807,44 @@ public class AgentConversationUI : MonoBehaviour
     void RefreshChatIfShowing(TaskOfficer officer)
     {
         if (officer == currentSelectedAgent && isExpanded && viewingChat)
-            DisplayLatestConversation();
+            RedrawKeepingScroll();
+    }
+
+    // A redraw of the chat already on screen (a card answered or updated, a proposal applied)
+    // rebuilds it from history, which left the view at the top. Keep the reader where they
+    // were, measured from the bottom: at the bottom stays at the bottom, scrolled up stays put.
+    bool restoringScroll;
+
+    void RedrawKeepingScroll()
+    {
+        float fromBottom = followBottom ? 0f : ScrollDistanceFromBottom();
+        restoringScroll = true;
+        try { DisplayLatestConversation(); }
+        finally { restoringScroll = false; }
+        StartCoroutine(RestoreScrollFromBottom(fromBottom));
+    }
+
+    float ScrollOverflow()
+    {
+        if (conversationScrollView == null || conversationScrollView.content == null) return 0f;
+        RectTransform vp = conversationScrollView.viewport != null
+            ? conversationScrollView.viewport : (RectTransform)conversationScrollView.transform;
+        return Mathf.Max(0f, conversationScrollView.content.rect.height - vp.rect.height);
+    }
+
+    float ScrollDistanceFromBottom() =>
+        conversationScrollView == null ? 0f
+            : conversationScrollView.verticalNormalizedPosition * ScrollOverflow();
+
+    IEnumerator RestoreScrollFromBottom(float fromBottom)
+    {
+        yield return new WaitForEndOfFrame();
+        Canvas.ForceUpdateCanvases();
+        yield return new WaitForEndOfFrame();
+        if (conversationScrollView == null) yield break;
+        float overflow = ScrollOverflow();
+        conversationScrollView.verticalNormalizedPosition =
+            (fromBottom <= 20f || overflow <= 0f) ? 0f : Mathf.Clamp01(fromBottom / overflow);
     }
 
     // The card is one self-contained box, built in code (no prefab): the request text, a row
@@ -2122,6 +2207,8 @@ public class AgentConversationUI : MonoBehaviour
         // Create agent message in conversation
         if (agentMessagePrefab != null && conversationContent != null)
         {
+            DropEmptyState();
+            bool wasAtBottom = followBottom;
             GameObject messageItem = Instantiate(agentMessagePrefab, conversationContent);
             NormalizeBubbleRect(messageItem);
             AgentMessageUI messageUI = messageItem.GetComponent<AgentMessageUI>();
@@ -2148,7 +2235,8 @@ public class AgentConversationUI : MonoBehaviour
             if (hasPackages)
                 RenderInlineProposal(officer, packages, availableActions, agentName, interactive: true);
 
-            StartCoroutine(ScrollToBottomCoroutine());
+            if (wasAtBottom) StartCoroutine(ScrollToBottomCoroutine());
+            else ShowNewMessagePopup(1);
 
             if (showDebugInfo)
                 Debug.Log($"Added {messageType} message with {(packages != null ? packages.Length : 0)} choices from {officer}");
@@ -2354,7 +2442,7 @@ public class AgentConversationUI : MonoBehaviour
     {
         Debug.Log($"[AgentConversationUI] Inline choice selected: {packageIndex}");
         GameLogPanel.Instance?.LogUIInteraction("choice", "choice_selected",
-            $"agent={currentSelectedAgent} | package_index={packageIndex}");
+            $"agent={SlotName(currentSelectedAgent)} | package_index={packageIndex}");
 
         // Only selectable while the proposal is still live (present in the data map).
         if (!inlineChoiceDataMap.ContainsKey(packageIndex))
@@ -2386,7 +2474,7 @@ public class AgentConversationUI : MonoBehaviour
 
         Debug.Log($"[AgentConversationUI] Inline confirm for package {packageIndex}");
         GameLogPanel.Instance?.LogUIInteraction("choice", "choice_confirm_clicked",
-            $"agent={currentSelectedAgent} | package_index={packageIndex}");
+            $"agent={SlotName(currentSelectedAgent)} | package_index={packageIndex}");
 
         InlineChoiceData data = inlineChoiceDataMap[packageIndex];
 
@@ -2511,14 +2599,17 @@ public class AgentConversationUI : MonoBehaviour
         if (playerInputField != null && !string.IsNullOrEmpty(playerInputField.text))
         {
             string message = playerInputField.text;
+            HideMentionSuggestions();
+            string shown = currentSelectedAgent == TeamChannel ? HighlightMentions(message) : message;
 
             // Persist before render so tab switches replay it.
-            RecordPlayerMessage(currentSelectedAgent, message);
+            RecordPlayerMessage(currentSelectedAgent, shown);
 
             // Display player message in UI
-            InstantiatePlayerMessage(message);
+            InstantiatePlayerMessage(shown);
 
             playerInputField.text = "";
+            FocusChatInput();
             StartCoroutine(ScrollToBottomCoroutine());
 
             // Send message to Python backend via WebSocket. Only show the "thinking"
@@ -2844,6 +2935,8 @@ public class AgentConversationUI : MonoBehaviour
 
     string GetCurrentAgentName(TaskOfficer officer)
     {
+        if (officer == TeamChannel) return "Team";   // router.team_chat takes a post addressed to "Team"
+
         // Prefer the roster the router sent in hello_ack (the ACTUAL loaded config).
         // The WebGL client has no local agents_config.json, so this is what lets a
         // "Logistics Officer" (endpoint=WorkforceService) show as "Logistics Officer"
@@ -2919,6 +3012,18 @@ public class AgentConversationUI : MonoBehaviour
     {
         if (!string.IsNullOrEmpty(message))
             OnSendPlayerMessage();
+    }
+
+    /// <summary>Put the keyboard in the chat box, caret at the end of any draft. Called when the
+    /// panel opens or switches officer, and after a send (TMP deactivates the field on Return and
+    /// the Send button takes the selection on click), so the player can type straight away instead
+    /// of having to land a first click that may not activate the field in time.</summary>
+    void FocusChatInput()
+    {
+        if (playerInputField == null || !playerInputField.isActiveAndEnabled || !playerInputField.interactable)
+            return;
+        playerInputField.ActivateInputField();
+        StartCoroutine(SetCaretNextFrame((playerInputField.text ?? "").Length));
     }
     
     public bool IsUIOpen()

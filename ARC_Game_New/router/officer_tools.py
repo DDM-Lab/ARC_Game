@@ -19,6 +19,7 @@ from cora import executor
 from cora.actions import staff_plan
 from cora.observation import officer_text, resolve_task_ref, task_group, task_tokens, vehicle_capacity
 
+from router.prompt_texts import prompt_text
 from router.common import _CORA_ACTION_TOOLS, _num, _enumerate_actions, _num_free_vehicles
 from router.plugin_context import _SessionToolContext
 
@@ -105,10 +106,10 @@ class OfficerToolsMixin:
         if trips <= 1:
             return ""
         free = _num_free_vehicles(game_state)
-        note = f" — needs {trips} vehicle trips at {load}/load"
+        note = prompt_text("phrases", "transfer_trips", trips=trips, load=load)
         if free is not None:
-            note += (f"; {free} free, so {trips - free} trip(s) wait for a vehicle"
-                     if trips > free else f"; {free} free, covered")
+            note += (prompt_text("phrases", "transfer_trips_wait", free=free, waiting=trips - free)
+                     if trips > free else prompt_text("phrases", "transfer_trips_covered", free=free))
         return note
 
     @staticmethod
@@ -133,20 +134,20 @@ class OfficerToolsMixin:
         if atype == "construction":
             c = action.get("construction") or {}
             btype = c.get("building_type") or "facility"
-            site = c.get("site_name") or "an available site"
-            s = f"Built {btype} at {site}"
-            return s + (f" for {cost}" if cost else "")
+            site = c.get("site_name") or prompt_text("phrases", "receipt_any_site")
+            s = prompt_text("phrases", "receipt_built", building=btype, site=site)
+            return s + (prompt_text("phrases", "receipt_cost", cost=cost) if cost else "")
         if atype == "worker":
             w = action.get("worker") or {}
             q = w.get("quantity") or 0
             wt = w.get("worker_action_type") or ""
             if wt == "train_untrained":
-                s = f"Training {q} untrained worker{'s' if q != 1 else ''}"
+                s = prompt_text("phrases", "receipt_training", count=q, s="s" if q != 1 else "")
             elif wt == "hire_trained":
-                s = f"Hired {q} trained worker{'s' if q != 1 else ''}"
+                s = prompt_text("phrases", "receipt_hired_trained", count=q, s="s" if q != 1 else "")
             else:  # hire_untrained (and any unknown hire variant)
-                s = f"Hired {q} untrained worker{'s' if q != 1 else ''}"
-            return s + (f" for {cost}" if cost else "")
+                s = prompt_text("phrases", "receipt_hired_untrained", count=q, s="s" if q != 1 else "")
+            return s + (prompt_text("phrases", "receipt_cost", cost=cost) if cost else "")
         if atype == "resource_transfer":
             t = action.get("transfer") or action.get("resource_transfer") or {}
             q = t.get("quantity") or 0
@@ -154,19 +155,19 @@ class OfficerToolsMixin:
             res_label = {"FoodPacks": "food packs", "Population": "people"}.get(res, res)
             src = t.get("source_facility") or "source"
             dst = t.get("destination_facility") or "destination"
-            s = f"Transferred {q} {res_label} from {src} to {dst}"
-            return s + (f" for {cost}" if cost else "")
+            s = prompt_text("phrases", "receipt_transferred", count=q, resource=res_label, source=src, dest=dst)
+            return s + (prompt_text("phrases", "receipt_cost", cost=cost) if cost else "")
         if atype == "worker_assignment":
             a = action.get("assignment") or action.get("worker_assignment") or {}
             q = a.get("quantity") or 0
             bname = a.get("building_name") or "a facility"
-            return f"Assigned {q} worker{'s' if q != 1 else ''} to {bname}"
+            return prompt_text("phrases", "receipt_assigned", count=q, s="s" if q != 1 else "", building=bname)
         if atype == "deconstruction":
             d = action.get("deconstruction") or {}
             bname = d.get("building_name") or "a facility"
-            return f"Deconstructed {bname}"
+            return prompt_text("phrases", "receipt_deconstructed", building=bname)
         # Unknown type: fall back to the enumerator's own description.
-        return str(action.get("description") or "Committed an action")
+        return str(action.get("description") or prompt_text("phrases", "receipt_unknown"))
 
     def _render_action_list(self, filtered_actions: List[dict]) -> str:
         """Render the filtered actions as an indexed list (index == execute index).
@@ -174,7 +175,7 @@ class OfficerToolsMixin:
         The menu comes from the live game state, so what is already done is simply not offered.
         """
         if not filtered_actions:
-            return "(no valid actions available to you)"
+            return self._ph("no_actions")
         lines = []
         for i, a in enumerate(filtered_actions):
             lines.append(
@@ -193,7 +194,7 @@ class OfficerToolsMixin:
             is already done is simply not offered; there is no router-side ledger.
         """
         if not filtered_actions:
-            return "(no valid actions available to you)"
+            return self._ph("no_actions")
         avail = list(filtered_actions)
 
         sites: dict = {}          # site_id -> [site_name, {building_types}]
@@ -250,7 +251,7 @@ class OfficerToolsMixin:
                     text += f" (UNAVAILABLE now: {tc['unavailable']})"
                 tasks[tid]["choices"].append((cid, text))
 
-        lines = ["What you can do now (call the action tools with these arguments):"]
+        lines = [self._t("options_header")]
         if sites:
             lines.append("  build(type, site_id):")
             # Collapse consecutive sites that offer the SAME building types into one range.
@@ -285,18 +286,20 @@ class OfficerToolsMixin:
                     _flush(run)
                     run = [sid]
             _flush(run)
-        hires = []
-        if hire["untrained"]:
-            hires.append(f"untrained up to {hire['untrained']}")
-        if hire["trained"]:
-            hires.append(f"trained up to {hire['trained']}")
+        # The menu offers hire/train in bundles (cora.actions MAX_HIRE_BUNDLE / MAX_TRAIN_BUNDLE),
+        # but the executor covers any count by repeating them. Showing the bundle size as the
+        # limit ("untrained up to 5") made an officer that wanted 20 call hire(5) four times,
+        # one call per step, until max_steps ran out (2026-11-16 playtest B: 4 x "Hired 5").
+        ws = game_state.get("workforceState") or {}
+        hires = [k for k in ("untrained", "trained") if hire[k]]
         if hires:
-            lines.append("  hire(kind, count): " + "  |  ".join(hires))
+            lines.append(f"  hire(kind, count): {' or '.join(hires)}, any count in one call")
         if train:
-            lines.append(f"  train(count): up to {train} untrained")
+            free_un = ws.get("freeUntrainedWorkers")
+            lines.append(f"  train(count): up to "
+                         f"{free_un if isinstance(free_un, int) and free_un > train else train} untrained")
         # Only buildings the free workers can staff FULLY (the game runs nothing else, for
         # humans or officers): the per-count menu rows also exist for ones they can't.
-        ws = game_state.get("workforceState") or {}
         facs = {f.get("facilityName"): f for f in (game_state.get("mapState") or {}).get("facilities", [])}
         staffable = [bn for bn in staff
                      if bn in facs and staff_plan(facs[bn], ws.get("freeTrainedWorkers", 0),
@@ -342,16 +345,14 @@ class OfficerToolsMixin:
         if task_q:
             t = self._resolve_task(game_state, task_q)
             if t is None:
-                return (f"No active task matches {task_q!r}. Check read_state for the "
-                        f"current tasks (by token or id), then look it up.\n\n{roster}")
+                return (self._tr("lookup_no_task", query=repr(task_q), roster=roster))
             grp = task_group(t)
             token = task_tokens(game_state.get("allActiveTasks") or []).get(t.get("taskId"))
             title = t.get("taskTitle") or t.get("title") or f"task {t.get('taskId')}"
             probe = {"action_type": "task_choice", "task_choice": {"group": grp}}
             owners = self._owning_agents(probe)
-            what = f'task "{title}" [{token}, id {t.get("taskId")}], a {grp}-domain task'
-            hint = (f"no officer answers {grp}-domain tasks in this scenario — it is "
-                    f"the director's call.")
+            what = self._ph("lookup_task_what", title=title, token=token, id=t.get("taskId"), group=grp)
+            hint = (self._tr("lookup_task_no_owner", group=grp))
             return self._owner_lines(agent, what, owners, roster, hint)
 
         # --- action mode: who owns this kind of action ---
@@ -364,8 +365,8 @@ class OfficerToolsMixin:
             # flat fallback consumed by router.scope._building_token_of
             probe["building_type"] = building_type
         owners = self._owning_agents(probe)
-        what = category + (f" of {building_type}" if building_type else "")
-        hint = "no officer owns it — it may be the director's call, or not in play here."
+        what = category + (self._ph("lookup_action_of", building=building_type) if building_type else "")
+        hint = self._tr("lookup_action_no_owner")
         return self._owner_lines(agent, what, owners, roster, hint)
 
     async def _dispatch_continuous_tool(
@@ -402,14 +403,9 @@ class OfficerToolsMixin:
                 return await self._run_under_standing_order(
                     agent, rule, tool_call, game_state, all_actions, filtered_actions,
                     _skip_registry)
-            refusal = ("REFUSED: you have not been directly addressed this turn, so you "
-                       "cannot take actions or send proposals. Brief the director via "
-                       "send_message to the Director (or call finish); they will tell you "
-                       "what to do.")
+            refusal = (self._tr("refused_not_addressed"))
             if self._autonomy_rules.get(agent.subagent_name):
-                refusal = ("REFUSED: this call is not covered by any of your standing orders "
-                           "(same tool, within its limits). Unprompted, you may only carry out "
-                           "a standing order; for anything else, ask the Director.")
+                refusal = (self._tr("refused_not_covered"))
             return (refusal, game_state, all_actions, filtered_actions, meta)
 
         # The typed action tools (cora.tools) run through the shared executor.
@@ -424,8 +420,7 @@ class OfficerToolsMixin:
         if _plugin_spec is not None:
             if brief_only and _plugin_spec.acting:
                 return (
-                    "REFUSED: you have not been directly addressed this turn, so you cannot "
-                    "take actions. Brief the director via send_message (or call finish).",
+                    self._tr("refused_not_addressed_plugin"),
                     game_state, all_actions, filtered_actions, meta,
                 )
             _ctx = _SessionToolContext(self, agent, game_state, all_actions, filtered_actions)
@@ -455,7 +450,9 @@ class OfficerToolsMixin:
 
         if name == "list_actions":
             filtered_actions = filter_actions(all_actions, agent.subaction_space)
-            return ("Actions available to you now:\n"
+            # The shared header text, NOT a config's turn-message override of it: this is a
+            # tool result, and it read the same under every config before the texts moved.
+            return (prompt_text("turn_instructions", "actions_header") + "\n"
                     + self._render_options_compact(filtered_actions, game_state)), \
                 game_state, all_actions, filtered_actions, meta
 
@@ -486,7 +483,7 @@ class OfficerToolsMixin:
         if name == "send_message":
             message = str(args.get("message") or "").strip()
             if not message:
-                return "ERROR: empty message.", game_state, all_actions, filtered_actions, meta
+                return self._tr("message_empty"), game_state, all_actions, filtered_actions, meta
             to = str(args.get("to") or "Director").strip() or "Director"
             allowed = self._recipients_for(agent)
             if to not in allowed:
@@ -494,8 +491,7 @@ class OfficerToolsMixin:
                 # outside it. Refuse with the real list rather than silently delivering to the
                 # director: a misdelivered message read as a successful handoff is exactly the
                 # failure this channel exists to make impossible.
-                return (f"ERROR: you cannot message {to!r}. You may address: "
-                        + ", ".join(allowed) + "."), \
+                return self._tr("message_bad_recipient", to=repr(to), allowed=", ".join(allowed)), \
                     game_state, all_actions, filtered_actions, meta
             # A round-start message that invokes a standing order when no order ran this turn is
             # the false "I'm answering it now under my standing order" of the 2026-10-30 playtest.
@@ -506,24 +502,19 @@ class OfficerToolsMixin:
                     and _ORDER_CLAIM_RE.search(message)):
                 ctx["order_claim_bounced"] = True
                 meta["refused"] = True
-                return ("NOT SENT: your message refers to a standing order, but no standing order "
-                        "was carried out this turn. If an order's condition holds, make its tool "
-                        "call now, then message. If not, rewrite the message without saying the "
-                        "order is being or has been carried out (e.g. its condition isn't met)."), \
+                return (self._tr("message_order_claim")), \
                     game_state, all_actions, filtered_actions, meta
             # A message calling an open task done when no call answered it ("I've just taken the
             # $5,000 daily allocation" with the task still open). Bounced once per turn.
-            if to == "Director" and not ctx.get("task_claim_bounced"):
+            # The team chat is read by the Director too, so the same honesty check applies there.
+            if to in ("Director", "Team") and not ctx.get("task_claim_bounced"):
                 answered = self._officer_answered_tasks.get(agent.subagent_name, set())
                 claimed = _claimed_open_tasks(message, (game_state or {}).get("allActiveTasks") or [],
                                               answered)
                 if claimed:
                     ctx["task_claim_bounced"] = True
                     meta["refused"] = True
-                    return (f"NOT SENT: your message says {', '.join(claimed)} is done, but the state "
-                            "shows it still open and you have not answered it. Answer it with the "
-                            "task tool now if you should, or rewrite the message to say it is still "
-                            "open."), game_state, all_actions, filtered_actions, meta
+                    return (self._tr("message_task_claim", tasks=", ".join(claimed))), game_state, all_actions, filtered_actions, meta
             await self._send_agent_response(agent, message, "agent_response", to=to)
             if to == "Director" and _SUGGESTS_ORDER_RE.search(message) \
                     and not self._autonomy_rules.get(agent.subagent_name):
@@ -532,9 +523,9 @@ class OfficerToolsMixin:
             # reply. A message to a peer is real work but it is NOT a reply to the director, so
             # it must not suppress that fallback -- otherwise an officer the director addressed
             # could answer its colleague and leave the director staring at a silent bubble.
-            if to == "Director":
+            if to in ("Director", "Team"):
                 meta["spoke"] = True
-            return f"Message delivered to {to}.", \
+            return self._tr("message_delivered", to=to), \
                 game_state, all_actions, filtered_actions, meta
 
         if name == "add_to_autonomy_list":
@@ -555,13 +546,22 @@ class OfficerToolsMixin:
             # send_message it arrived as a second, third-person recap of the same reply
             # ("flagged to Director and asked how they want to proceed"), the clutter
             # playtesters asked to cut.
-            if note and not already_spoke:
+            # On an all-hands or colleague-woken team turn, finishing IS the "nothing for me"
+            # answer: its note ("Standing by", "nothing to act on") stays in the officer's own
+            # transcript and is not posted to the team.
+            team_pass = getattr(self, "_team_turn", {}).get(agent.subagent_name) in ("all", "peer")
+            # An unprompted round-start turn speaks only through send_message (one message,
+            # checked for false order/task claims). Its finish note is the "nothing needs the
+            # Director" case the turn text asks to keep quiet: posted, it repeated the same
+            # status line every round (2026-11-16 playtests A and C: 17 identical "All facilities
+            # fully staffed..." lines) and carried unchecked promises ("R1 will staff both").
+            if note and not already_spoke and not team_pass and not brief_only:
                 await self._send_agent_response(agent, note, "agent_response")
                 meta["spoke"] = True
             meta["finish"] = True
-            return "Turn ended.", game_state, all_actions, filtered_actions, meta
+            return self._tr("turn_ended"), game_state, all_actions, filtered_actions, meta
 
-        return f"ERROR: unknown tool {name!r}.", game_state, all_actions, filtered_actions, meta
+        return self._tr("unknown_tool", tool=repr(name)), game_state, all_actions, filtered_actions, meta
 
     def _out_of_scope_reason(self, agent: AgentConfig, r, game_state: dict,
                              all_actions: List[dict]) -> Optional[str]:
@@ -575,13 +575,16 @@ class OfficerToolsMixin:
             return None
         if not full or full[0].status != "resolved" or not full[0].action_indices:
             return None
-        action = tr.actions[full[0].action_indices[0]]
+        return self._not_yours_reason(agent, tr.actions[full[0].action_indices[0]], full[0].summary)
+
+    def _not_yours_reason(self, agent: AgentConfig, action: dict, what: str) -> Optional[str]:
+        """'<what> is outside your area; <owner> can' when `action` is outside the officer's
+        subaction_space, else None."""
         owners = self._owning_agents(action)
-        if agent.subagent_name in owners:      # it IS theirs: the scoped failure was something else
+        if agent.subagent_name in owners or filter_actions([action], agent.subaction_space):
             return None
-        who = " or ".join(owners) if owners else "the Director"
-        return (f"{full[0].summary} is outside your area, so you can't do it; {who} can. "
-                f"Ask them or tell the Director.")
+        who = " or ".join(owners) if owners else self._ph("out_of_scope_director")
+        return self._tr("out_of_scope", what=what, who=who)
 
     async def _execute_calls(self, agent: AgentConfig, calls: list, game_state: dict,
                              all_actions: List[dict], filtered_actions: List[dict], meta: dict):
@@ -596,6 +599,15 @@ class OfficerToolsMixin:
         for r in resolved:
             if r.status != "resolved" and not r.malformed:
                 r.reason = self._out_of_scope_reason(agent, r, game_state, all_actions) or r.reason
+            elif r.status == "resolved":
+                # staff() SYNTHESIZES its assignment from the facilities instead of picking it
+                # from the scoped menu, so the menu alone never kept it in scope: a Disaster
+                # officer (no worker_assignment) staffed buildings under a standing order, then
+                # rightly disowned staffing (2026-11-16 playtest B, R1). Every action is checked.
+                why = next((w for w in (self._not_yours_reason(agent, tr.actions[i], r.summary)
+                                        for i in r.action_indices) if w), None)
+                if why:
+                    r.status, r.reason = "invalid", why
         ordered = sorted(resolved, key=lambda r: executor.ORDER.get(r.tool, 99))
         to_run, choices, errors, summaries = [], [], [], []       # to_run: (action, CallResult)
         for r in ordered:
@@ -640,7 +652,7 @@ class OfficerToolsMixin:
                 # action ("Action: Built Shelter at Riverside for $2,000"); the officer still
                 # speaks to the director in its own words via send_message.
                 await self._send_agent_response(
-                    agent, "Action: " + self._humanize_committed_action(action),
+                    agent, self._cl("action_receipt", action=self._humanize_committed_action(action)),
                     "agent_response", origin="router_action_receipt")
                 lines.append(f"  ✅ {desc}"
                              + (self._transfer_trip_note(action, game_state)
@@ -659,19 +671,17 @@ class OfficerToolsMixin:
                                  {"taskId": tid, "choiceId": cid, "success": False,
                                   "error": "no_such_active_task", "call": call_of(r),
                                   **self._outcome_fields("invalid")})
-                choice_lines.append(f"  ❌ task {tid}: no such active task")
+                choice_lines.append(self._tr("exec_task_missing", task=tid))
                 continue
             if not self._may_answer_task(agent, task):
                 self._log_action(self._actor_for(agent), "game_action", "select_task_choice",
                                  {"taskId": tid, "choiceId": cid, "success": False,
                                   "error": "out_of_scope", "group": task_group(task), "call": call_of(r),
                                   **self._outcome_fields("invalid")})
-                choice_lines.append(f"  ❌ task {tid}: outside your action scope "
-                                    f"(group {task_group(task)}) — not answered")
+                choice_lines.append(self._tr("exec_task_out_of_scope", task=tid, group=task_group(task)))
                 continue
             if not self._task_choice_supported:
-                choice_lines.append(f"  ⏸ task {tid} choice {cid}: task-choice execution "
-                                    f"unavailable on this transport yet")
+                choice_lines.append(self._tr("exec_task_unavailable", task=tid, choice=cid))
                 continue
             before = self._state_metrics(game_state)
             res, game_state = await self._execute_choice_via_unity(tid, cid, game_state)
@@ -703,11 +713,11 @@ class OfficerToolsMixin:
                                     for c in (task.get("choices") or []) if c.get("choiceId") == cid), "")
                 choice_text = (choice_text or f"choice {cid}").strip()
                 await self._send_agent_response(
-                    agent, f'Action: Chose "{choice_text}" for task "{title}"',
+                    agent, self._cl("task_receipt", choice=choice_text, task=title),
                     "agent_response", origin="router_action_receipt")
-                choice_lines.append(f"  ✅ answered task {tid} with choice {cid}")
+                choice_lines.append(self._tr("exec_task_answered", task=tid, choice=cid))
             else:
-                choice_lines.append(f"  ❌ task {tid} choice {cid}" + (f" — {err}" if err else ""))
+                choice_lines.append(self._tr("exec_task_rejected", task=tid, choice=cid) + (self._tr("exec_task_rejected_why", error=err) if err else ""))
         for r in errors:
             # A call that resolves to nothing the officer can do now is an action-space error;
             # logged so "can't-execute" stays measurable.
@@ -723,18 +733,18 @@ class OfficerToolsMixin:
         meta["executed"] = executed + answered
         meta["results"] = results
         # A task-only call said "Ran 0 action(s); 0 succeeded." before "Answered 1/1".
-        parts = [f"Ran {len(to_run)} action(s); {executed} succeeded."] if to_run or not choices else []
+        parts = [self._tr("exec_ran", count=len(to_run), ok=executed)] if to_run or not choices else []
         if summaries:
-            parts.append("Resolved: " + "; ".join(summaries))
+            parts.append(self._tr("exec_resolved") + "; ".join(summaries))
         if lines:
             parts.append("\n".join(lines))
         if choices:
-            parts.append(f"Answered {answered}/{len(choices)} choice-task(s).")
+            parts.append(self._tr("exec_answered", answered=answered, total=len(choices)))
         if choice_lines:
             parts.append("\n".join(choice_lines))
         if errors:
-            parts.append("Not executed (fix and retry, or pick a different move):\n  "
+            parts.append(self._tr("exec_not_executed")
                          + "\n  ".join(f"{r.tool}: {r.reason}" for r in errors))
         body = "\n".join(parts)
-        body += "\n\nUpdated actions:\n" + self._render_options_compact(filtered_actions, game_state)
+        body += self._tr("exec_updated_actions") + self._render_options_compact(filtered_actions, game_state)
         return body, game_state, all_actions, filtered_actions, meta

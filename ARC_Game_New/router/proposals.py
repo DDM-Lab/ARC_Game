@@ -19,6 +19,7 @@ from cora import executor
 def _num(v, default=0):
     """A number for $-formatting; anything else formats as `default`."""
     return v if isinstance(v, (int, float)) else default
+from router.prompt_texts import prompt_text
 from router.common import _enumerate_actions, HUMAN_DIRECTOR_ACTOR, _now
 
 
@@ -123,8 +124,7 @@ class ProposalsMixin:
             if r.status != "resolved":
                 reasons.append(f"{r.tool}: {r.reason}")
             elif r.choice is not None:
-                reasons.append(f"task {r.choice['taskId']} choice {r.choice['choiceId']} — answer "
-                               "tasks with the task tool, not inside a proposal package")
+                reasons.append(self._tr("propose_task_in_package", task=r.choice["taskId"], choice=r.choice["choiceId"]))
             for i in (r.action_indices if r.status == "resolved" else []):
                 if i < n:
                     indices.append(i)
@@ -132,8 +132,7 @@ class ProposalsMixin:
                 asg = tr.actions[i].get("assignment", {})
                 idx = assign_to_idx.get((asg.get("building_name"), asg.get("quantity")))
                 if idx is None:
-                    reasons.append(f"staffing {asg.get('quantity')} to '{asg.get('building_name')}' — "
-                                   "not offered at that quantity this turn (check the free-worker pool)")
+                    reasons.append(self._tr("propose_staff_not_offered", count=asg.get("quantity"), building=asg.get("building_name")))
                 else:
                     indices.append(idx)
         return indices, reasons
@@ -173,8 +172,9 @@ class ProposalsMixin:
             for r in reasons:
                 print(f"[router]   ⤷ propose_choices: package '{label}': {r}")
             if not indices:
-                note = f"package '{label}' dropped (no resolvable actions"
-                note += f"; {'; '.join(reasons)})" if reasons else ")"
+                note = self._tr("propose_package_dropped", label=label)
+                note += (self._tr("propose_package_dropped_reasons", reasons="; ".join(reasons))
+                         if reasons else self._tr("propose_package_dropped_end"))
                 drop_notes.append(note)
                 continue
             packages.append({
@@ -184,8 +184,7 @@ class ProposalsMixin:
                 "action_indices": indices,
             })
         if not packages:
-            msg = ("ERROR: no valid packages — each package's `calls` must contain action tool "
-                   "calls that resolve to actions you can take now.")
+            msg = (self._tr("propose_no_packages"))
             if drop_notes:
                 msg += " " + " ".join(drop_notes)
             return (msg, game_state, all_actions, filtered_actions, 0, False, [])
@@ -228,11 +227,9 @@ class ProposalsMixin:
                 "error": r.get("error") or r.get("error_message") or "",
             })
         if superseded:
-            body = ("The director withdrew the proposal without selecting a package "
-                    "(they advanced the round or sent a new instruction). No action "
-                    "taken — read the latest director message and state, then decide.")
+            body = (self._tr("propose_withdrawn"))
         elif selected_idx is None:
-            body = "The director did not select a package (no action taken)."
+            body = self._tr("propose_not_selected")
         else:
             label = packages[selected_idx]["label"] if 0 <= selected_idx < len(packages) else "?"
             total = len(exec_results)
@@ -248,8 +245,9 @@ class ProposalsMixin:
                 ok = r.get("success")
                 aid = r.get("action_id") or r.get("action_index")
                 err = (r.get("error") or "").strip()
-                mark = "SUCCESS" if ok else "FAILED"
-                lines.append(f"  - {aid}: {mark}" + (f" — {err}" if err and not ok else ""))
+                mark = self._ph("propose_success" if ok else "propose_failed")
+                lines.append(self._tr("propose_result_line", action=aid, mark=mark)
+                             + (self._tr("propose_result_error", error=err) if err and not ok else ""))
                 if ok and pos < len(pkg_indices):
                     ai = pkg_indices[pos]
                     if 0 <= ai < len(proposed_actions):
@@ -260,16 +258,14 @@ class ProposalsMixin:
                         # chat timeline as they land — not only in the agent's summary.
                         await self._send_agent_response(
                             agent,
-                            f"🔨 {committed.get('action_type', 'action')}: "
-                            f"{committed.get('description', '(action)')}",
+                            self._cl("propose_action_receipt",
+                                     action_type=committed.get("action_type", "action"),
+                                     description=committed.get("description", "(action)")),
                             "agent_response", origin="router_action_receipt",
                         )
-            detail = "\n".join(lines) if lines else "  (engine reported no results)"
-            body = (f"The director selected package {selected_idx} ({label}). "
-                    f"{executed}/{total} action(s) SUCCEEDED. Engine results:\n{detail}\n"
-                    "Report ONLY the SUCCESS lines as done. Do NOT claim any FAILED "
-                    "action happened — treat failures as not executed and adapt.")
-        body += "\n\nUpdated actions:\n" + self._render_options_compact(filtered_actions, game_state)
+            detail = "\n".join(lines) if lines else self._tr("propose_no_results")
+            body = (self._tr("propose_selected", index=selected_idx, label=label, ok=executed, total=total, detail=detail))
+        body += self._tr("exec_updated_actions") + self._render_options_compact(filtered_actions, game_state)
         return body, game_state, all_actions, filtered_actions, executed, superseded, result_rows
 
     def _supersede_pending_choice(self, reason: str) -> None:
@@ -364,7 +360,7 @@ class ProposalsMixin:
         with NO Task Center task. The choice_made round-trip is identical to the
         task-backed path, so _pending_choice resolution is unchanged.
         """
-        content = reasoning or "Here are a few options — pick one."
+        content = reasoning or self._cl("propose_default_content")
         await self._send_proposal(agent, packages, {
             "type": "agent_message_with_choices",
             "agent_name": agent.subagent_name,
@@ -389,11 +385,12 @@ class ProposalsMixin:
         a generous description budget so the record never looks truncated — a
         truncated-looking record made the model distrust and disown it.
         """
-        lines = ["Here are the exact options I proposed to the Director this round:"]
+        lines = [prompt_text("chat_lines", "propose_memory_header")]
         for i, p in enumerate(packages):
-            label = (p.get("label") or f"Option {i + 1}").strip()
+            label = (p.get("label") or prompt_text("phrases", "propose_memory_option", n=i + 1)).strip()
             desc = " ".join((p.get("description") or "").split())
             if len(desc) > 500:
                 desc = desc[:500].rstrip() + "…"
-            lines.append(f"{i + 1}) {label} — {desc}" if desc else f"{i + 1}) {label}")
+            lines.append(prompt_text("chat_lines", "propose_memory_row", n=i + 1, label=label, description=desc)
+                         if desc else prompt_text("chat_lines", "propose_memory_row_bare", n=i + 1, label=label))
         return "\n".join(lines)

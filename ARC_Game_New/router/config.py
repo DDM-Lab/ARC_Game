@@ -186,6 +186,10 @@ class RouterConfig:
     #   suggest_standing_orders : when an officer's task kind comes back, it may suggest (once per
     #                            kind) that the Director automate it with a standing order.
     suggest_standing_orders: bool = True
+    #   team_channel           : a team chat the Director and every officer share (router.team_chat):
+    #                            a Team tab in the client, @handle mentions, and a "Team" recipient
+    #                            for send_message. Off by default.
+    team_channel: bool = False
 
     def __post_init__(self):
         if self.agent_order_rule not in VALID_ORDER_RULES:
@@ -292,6 +296,7 @@ def config_from_dict(data: dict) -> RouterConfig:
         turn_instructions=(data.get("turn_instructions") or None),
         tool_descriptions=(data.get("tool_descriptions") or None),
         suggest_standing_orders=bool(data.get("suggest_standing_orders", True)),
+        team_channel=bool(data.get("team_channel", False)),
     )
 
 

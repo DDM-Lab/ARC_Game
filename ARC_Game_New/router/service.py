@@ -966,6 +966,9 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         # about its caps gains nothing it could not already do by editing its own save.
         "capabilities": sorted(service.caps_for(api_key)),
         "player_id": player_id,
+        # Team chat (config `team_channel`): whether the client shows the Team tab, and the
+        # @handles it offers as suggestions (the same ones router.team_chat parses).
+        "team": session._team_members_payload(),
     }))
     print(f"[router] hello_ack -> {key_label} (session {session_id[:8]}, "
           f"config={config_name}, agents={len(cfg.agents)})")

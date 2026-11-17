@@ -47,7 +47,7 @@ class DevPanelMixin:
             behavior = (b, "config") if b else (d_parts[0], "default")
             manual = (m, "config") if m else (d_parts[1] if len(d_parts) > 1 else "", "default")
         pol = getattr(cfg, "tool_policy", None)
-        policy = (pol, "config") if pol else (self._CONTINUOUS_TOOL_POLICY, "default")
+        policy = (pol, "config") if pol else (self._sys("tool_policy"), "default")
         return {"global_behavior": behavior, "global_manual": manual, "tool_policy": policy}
 
     def dev_prompt_view(self) -> dict:
@@ -142,7 +142,10 @@ class DevPanelMixin:
         for a in self.config.agents:
             if a.actor_type != "continuous":
                 continue
+            self._team_injected[a.subagent_name] = len(self._team_log)
             for partner in self._recipients_for(a):
+                if partner == "Team":
+                    continue
                 entries = [e for e in self.message_queue.get_conversation(a.subagent_name, partner)
                            if e.get("from") == partner]
                 self._msg_injected_count[(a.subagent_name, partner)] = len(entries)

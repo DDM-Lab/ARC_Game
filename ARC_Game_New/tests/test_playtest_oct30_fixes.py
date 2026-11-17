@@ -356,6 +356,9 @@ async def test_denied_order_stays_known_h9():
         cfg, sess = make_session(td, reactive=True)
         instrument(sess)
         officer = food_officer(cfg)
+        # An order is grantable only for a tool in the officer's scope.
+        officer.subaction_space = list(officer.subaction_space or []) + [
+            {"category": "task_choice", "group": "food"}]
         sess._turn_ctx[officer.subagent_name] = {"triggered_by_director": True}
 
         async def deny(pid):
@@ -366,6 +369,24 @@ async def test_denied_order_stays_known_h9():
         assert text.startswith("DENIED") and "never that you will handle it yourself" in text
         later = sess._standing_orders_text(officer.subagent_name, brief_only=False)
         assert "DECLINED" in later and "any food request" in later
+
+
+def test_standing_order_tools_limited_to_scope():
+    """2026-11-16 playtest B: every c4 officer carries every action tool, so Disaster Operations
+    (no worker_assignment) was granted a staffing order it then disowned. The order's tool must
+    act in the officer's own scope."""
+    from router.officer_llm import build_tools
+    with tempfile.TemporaryDirectory() as td:
+        cfg, sess = make_session(td, reactive=True)
+        by_name = {a.subagent_name: a for a in cfg.agents}
+        palette = build_tools(["build", "hire", "train", "staff", "deconstruct", "task",
+                               "add_to_autonomy_list", "finish"])
+        assert sess._autonomy_allowed_tools(palette, by_name["Workforce Officer"]) == ["hire", "train"]
+        assert sess._autonomy_allowed_tools(palette, by_name["Food Officer"]) == \
+            ["build", "staff", "deconstruct"]
+        enum = next(t for t in sess._autonomy_tool_schema(palette, by_name["Workforce Officer"])
+                    if t["function"]["name"] == "add_to_autonomy_list")
+        assert enum["function"]["parameters"]["properties"]["tool"]["enum"] == ["hire", "train"]
 
 
 def test_repeat_task_flagged_new():

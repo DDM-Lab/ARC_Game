@@ -143,6 +143,9 @@ def _attach_global_prompt(cfg: dict, bundle) -> None:
     sso = getattr(bundle, "suggest_standing_orders", None)
     if sso is not None:
         cfg["suggest_standing_orders"] = bool(sso)
+    team = getattr(bundle, "team_channel", None)
+    if team is not None:
+        cfg["team_channel"] = bool(team)
 
 
 def _known_tool_names() -> Optional[set]:

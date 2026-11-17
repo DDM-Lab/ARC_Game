@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 
 from cora.actions import enumerate_actions
-from cora.observation import _casework_site_in_use, choice_unavailable, task_group
+from cora.observation import _casework_room, _casework_site_in_use, choice_unavailable, task_group
 from cora.tools import TOOLS
 
 # The typed action tools (build/hire/train/staff/deconstruct/task/transfer) the officer emits;
@@ -70,6 +70,9 @@ def _enumerate_task_choices(game_state: dict) -> list[dict]:
     """
     out = []
     casework_open = _casework_site_in_use(game_state)
+    # The same fit check as the officer's state block (cora.observation.OFFICER), so the menu
+    # never offers a casework send the state marks as not fitting.
+    casework_room = _casework_room(game_state)
     for t in (game_state.get("allActiveTasks") or []):
         tid = t.get("taskId")
         grp = task_group(t)
@@ -86,7 +89,7 @@ def _enumerate_task_choices(game_state: dict) -> list[dict]:
             }
             # Kept in the menu (ids stay stable, and the officer can tell the Director why an
             # option is closed) but marked with the game's reason, as the player's panel greys it.
-            why = choice_unavailable(c, casework_open)
+            why = choice_unavailable(c, casework_open, casework_room)
             if why:
                 row["task_choice"]["unavailable"] = why
             out.append(row)

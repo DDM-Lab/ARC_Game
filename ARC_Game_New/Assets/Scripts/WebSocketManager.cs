@@ -713,6 +713,10 @@ public class WebSocketManager : MonoBehaviour
     [System.Serializable] public class OfficerRosterEntry { public string name; public string endpoint; }
     [System.Serializable] private class HelloAckRoster { public OfficerRosterEntry[] officers; }
     [System.Serializable] private class HelloAckCaps { public string[] capabilities; }
+    /// <summary>Team chat block of hello_ack (router config `team_channel`, router/team_chat.py).</summary>
+    [System.Serializable] public class TeamMember { public string handle; public string name; public string endpoint; }
+    [System.Serializable] public class TeamInfo { public bool enabled; public TeamMember[] members; }
+    [System.Serializable] private class HelloAckTeam { public TeamInfo team; }
 
     /// <summary>Capabilities of the API key this session connected with, from hello_ack.
     /// Drives which OPTIONAL controls the client reveals — today `play_tester`, which shows
@@ -761,6 +765,16 @@ public class WebSocketManager : MonoBehaviour
             if (convUI != null) convUI.ApplyOfficerRoster();
         }
         catch (System.Exception ex) { Debug.LogWarning($"[WS] officer roster parse failed: {ex.Message}"); }
+
+        // Team chat: shows or removes the Team tab. Parsed on its own so a failure costs only the tab.
+        try
+        {
+            HelloAckTeam t = JsonUtility.FromJson<HelloAckTeam>(data);
+            var convUI = FindObjectOfType<AgentConversationUI>();
+            if (convUI != null) convUI.ApplyTeam(t != null ? t.team : null);
+            Debug.Log($"[WS] team chat: {(t != null && t.team != null && t.team.enabled ? "on" : "off")}");
+        }
+        catch (System.Exception ex) { Debug.LogWarning($"[WS] team parse failed: {ex.Message}"); }
 
         // Key capabilities -> optional client controls (play_tester). Parsed defensively and
         // separately from the roster: a failure here must not cost us the roster or the
@@ -820,7 +834,11 @@ public class WebSocketManager : MonoBehaviour
         if (TryResolveOfficer(msg.talkinghead_endpoint, out TaskOfficer officer))
         {
             AgentConversationUI.Instance.SetOfficerGenerating(officer, false);
-            AgentConversationUI.Instance.AddAutonomyProposal(officer, msg);
+            if (msg.channel == "Team" && AgentConversationUI.Instance.TeamEnabled)
+                AgentConversationUI.Instance.AddAutonomyProposal(
+                    AgentConversationUI.TeamChannel, msg, officer);
+            else
+                AgentConversationUI.Instance.AddAutonomyProposal(officer, msg);
         }
         else
         {
@@ -1165,6 +1183,12 @@ public class WebSocketManager : MonoBehaviour
     {
         officer = TaskOfficer.DisasterOfficer;
         if (string.IsNullOrWhiteSpace(endpoint)) return false;
+        // The team chat's pseudo slot: the recipient of team lines and the Team tab's status.
+        if (string.Equals(endpoint.Trim(), "Team", System.StringComparison.OrdinalIgnoreCase))
+        {
+            officer = AgentConversationUI.TeamChannel;
+            return true;
+        }
         return System.Enum.TryParse(endpoint.Trim(), true, out officer)
                && System.Enum.IsDefined(typeof(TaskOfficer), officer);
     }
@@ -1861,6 +1885,7 @@ public class AutonomyProposalMessage
     public string context;        // when the officer would use it
     public string reason;
     public int round;
+    public string channel;        // "Team" when asked for in the team chat: the card shows there
 }
 
 /// <summary>Router → client: a standing-order card's outcome. status: accepted | edited |

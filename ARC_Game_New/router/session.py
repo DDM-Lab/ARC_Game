@@ -39,9 +39,10 @@ from router.proposals import ProposalsMixin
 from router.standing_orders import StandingOrdersMixin
 from router.messaging import DirectorMessagingMixin
 from router.devpanel import DevPanelMixin
+from router.team_chat import TeamChatMixin
 
 
-class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin, StandingOrdersMixin, DirectorMessagingMixin, DevPanelMixin):
+class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin, StandingOrdersMixin, DirectorMessagingMixin, DevPanelMixin, TeamChatMixin):
     """One isolated game session for a single connected Unity client.
 
     Owns all per-user state: WebSocket, message queue, episode logger, pending
@@ -135,6 +136,19 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # (name, partner) -> how many of that partner's messages this officer has already
         # seen. Replaces the director-only counter so peer threads are tracked too.
         self._msg_injected_count: dict = {}
+        # Team chat (config `team_channel`, router.team_chat): the shared log, how much of it each
+        # officer has read, the lock that runs team turns one at a time, the officer whose team
+        # turn is running (its status goes to the Team tab), and officers inside a team turn
+        # (their Director-bound output goes to the team instead).
+        self._team_log: List[dict] = []
+        self._team_injected: Dict[str, int] = {}
+        self._team_lock = asyncio.Lock()
+        self._team_status_owner: Optional[str] = None
+        self._team_turn: Dict[str, str] = {}
+        self._team_error_shown = False
+        self._team_upcoming: set = set()
+        self._team_peer_queued: set = set()
+        self._team_handle_map = None
         # Monotonic count of game-state snapshots the router has adopted. An officer's turn
         # records the version it observed; each action it executes records the version live
         # at dispatch. The gap is how stale the decision was -- a bad decision and an
@@ -172,6 +186,10 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # every existing supersede path (new round, new instruction, checkpoint load) also
         # withdraws a pending standing-order card.
         self._pending_autonomy_id: Optional[str] = None
+        # Standing-order cards asked for in the team chat: they do not hold the team (no wait,
+        # no timeout); proposal_id -> {officer, tool, args, context, shown_args} until the
+        # Director answers (see _resolve_team_card).
+        self._team_cards: Dict[str, dict] = {}
         # Developer-panel prompt edits for THIS session only (never written into the shared
         # config objects, which other sessions may hold). None = use the config / default.
         # Read by _resolve_global_prompt and _continuous_system_message; an officer picks a
@@ -463,12 +481,20 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         continuous = [a for a in ordered if a.actor_type == "continuous"]
 
         if continuous:
-            print(f"[router] Running {len(continuous)} continuous officer(s) "
-                  f"concurrently: {[a.subagent_name for a in continuous]}")
-            results = await asyncio.gather(
-                *[self._run_continuous_concurrent(agent) for agent in continuous],
-                return_exceptions=True,
-            )
+            # Officers holding standing orders go first, so the others start from the state
+            # those orders produced (otherwise they report "the order hasn't fired yet" about
+            # an order that fired while they were reading). Each wave runs concurrently.
+            holders = [a for a in continuous if self._autonomy_rules.get(a.subagent_name)]
+            waves = [w for w in (holders, [a for a in continuous if a not in holders]) if w]
+            results = []
+            for wave in waves:
+                print(f"[router] Running {len(wave)} continuous officer(s) "
+                      f"concurrently: {[a.subagent_name for a in wave]}")
+                results += await asyncio.gather(
+                    *[self._run_continuous_concurrent(agent) for agent in wave],
+                    return_exceptions=True,
+                )
+            continuous = [a for w in waves for a in w]
             for agent, res in zip(continuous, results):
                 if isinstance(res, Exception):
                     import traceback
@@ -596,6 +622,8 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # start it clean (no stale trajectory bleeding across games).
         self._continuous_transcripts.clear()
         self._msg_injected_count.clear()
+        self._team_log.clear()
+        self._team_injected.clear()
         # World state is per-GAME too. Leaving them behind let a
         # director_message arriving between game_start and the first begin_round pass the
         # `if self._latest_game_state:` gate and run a turn against the PREVIOUS game's state.

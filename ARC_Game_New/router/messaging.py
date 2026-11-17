@@ -31,6 +31,11 @@ class DirectorMessagingMixin:
             print(f"[router] Invalid director_message: missing to_agent or content")
             return
 
+        # The team chat: one post for every officer (router.team_chat decides who is woken).
+        if str(to_agent_name).strip().lower() == "team" and self._team_enabled():
+            await self._handle_team_post(msg)
+            return
+
         # Resolve the agent config FIRST and canonicalize the conversation key on
         # subagent_name. Unity may address the agent by either its subagent_name
         # or its talkinghead_endpoint (see _get_agent_by_name), and every other
@@ -116,7 +121,22 @@ class DirectorMessagingMixin:
         _rule = (self._turn_ctx.get(agent.subagent_name) or {}).get("autonomy_rule")
         if _rule and origin == "router_action_receipt":
             origin = "autonomy_rule"
-            response_text = f"Standing order {_rule} · {response_text}"
+            response_text = self._cl("order_receipt", rule_id=_rule, text=response_text)
+            # An order the Director approved in the team chat reports there each time it fires.
+            if to == "Director" and any(
+                    r.get("rule_id") == _rule and r.get("channel") == "Team"
+                    for r in self._autonomy_rules.get(agent.subagent_name, [])):
+                to = "Team"
+        # Inside a team turn, whatever the officer would say to the Director (its reply, its
+        # "Action: ..." receipts, a finish note, the harness fallback) belongs in the team chat.
+        # Only while that turn runs (_team_turn is set and cleared under the officer's lock), so
+        # a later private reply is never pulled into the team; messages to a colleague are left
+        # alone.
+        if to == "Director" and agent.subagent_name in getattr(self, "_team_turn", {}):
+            to = "Team"
+        if to == "Team":
+            await self._send_team_message(agent, response_text, msg_type, origin)
+            return
         response_message = self.message_queue.send_message(
             from_agent=agent.subagent_name,
             to_agent=to,
@@ -225,25 +245,17 @@ class DirectorMessagingMixin:
 
         # System prompt — tight and informational. Matches the style of the
         # auto-agent action prompt so chat replies stay short and on-task.
-        system_prompt = (
-            f"You are {agent.subagent_name}, an internal operator reporting to the Director on disaster response.\n\n"
-            f"Reply to the Director's last message in 1–3 short sentences. Be direct and informational.\n\n"
-            f"Hard rules:\n"
-            f"- No greetings, sign-offs, role-play, or 'Yes, Director' style flourishes.\n"
-            f"- Do not wrap your reply in quotation marks.\n"
-            f"- Stick to: what you did this round, why, current constraints, what you plan next.\n"
-            f"- If the Director asks for an action, briefly say whether you will do it or why you can't."
-        )
+        system_prompt = self._sys("conversational_prompt", officer=agent.subagent_name)
 
         if agent.system_prompt:
-            system_prompt += f"\n\nAgent role: {agent.system_prompt}"
+            system_prompt += self._sys("conversational_role", role=agent.system_prompt)
 
         # Query the LLM
         try:
             if provider == "anthropic":
                 api_key = os.environ.get("ANTHROPIC_API_KEY")
                 if not api_key:
-                    return "I'm unable to respond right now - API key not configured."
+                    return self._cl("conversational_no_key")
 
                 client = anthropic.Anthropic(api_key=api_key)
                 response = client.messages.create(
@@ -257,7 +269,7 @@ class DirectorMessagingMixin:
             elif provider == "openai":
                 api_key = os.environ.get("OPENAI_API_KEY")
                 if not api_key:
-                    return "I'm unable to respond right now - API key not configured."
+                    return self._cl("conversational_no_key")
 
                 # Support custom base_url for third-party providers
                 base_url = agent.llm_endpoint if hasattr(agent, 'llm_endpoint') else None
@@ -275,8 +287,8 @@ class DirectorMessagingMixin:
                 return response.choices[0].message.content
 
             else:
-                return "I'm unable to respond - unsupported LLM provider."
+                return self._cl("conversational_bad_provider")
 
         except Exception as e:
             print(f"[router] Error generating conversational response for {agent.subagent_name}: {e}")
-            return "I'm having trouble responding right now."
+            return self._cl("conversational_error")

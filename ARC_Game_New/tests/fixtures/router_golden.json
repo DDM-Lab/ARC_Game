@@ -479,7 +479,7 @@
    {
     "args": {},
     "officer": "Lodging Officer",
-    "result": "day 5 | budget 145500 | satisfaction 476 | roundsLeft 16\ntime: Day 5, round 1 of 4; each Proceed advances one round. Decision turns left, this one included: 16 (the game ends after Day 8). Spending is never blocked by the budget: it may go below $0.\nworkers: freeTrained 1 freeUntrained 14 arrivingTrained 0 arrivingUntrained 0 working 9 inTraining 0 (free units: 16)\nlogistics: vehiclesFree 0 vehicleLoad 100\ncosts: build 2000 hireUntrained 300 hireTrained 1000 train 500\nfacilities [name type status units/needUnits food pop/cap site; workforce units: trained worker = 2, untrained = 1; pop+N = N more already on their way]:\n  Shelter Bravo Shelter InUse 4/4 0 73/100 3\n  Casework Alpha CaseworkSite InUse 4/4 0 32+27/400 2\n  Kitchen Alpha Kitchen InUse 4/4 200 0/0 1\n  Shelter Alpha Shelter InUse 4/4 0 100/100 0\n  Community Charleston Community Passive 0/0 2900 400/600 0\n  Community Amherst Community Passive 0/0 2924 400/600 0\n  Community Trinity Community Passive 0/0 3000 400/600 0\n  Motel Motel Passive 0/0 0 0/3000 0\ntasks [id type \"title\" affects (roundsLeft)]:\n  other officers' tasks (get_tasks shows their options):\n  [RELOC_CCHARLESTON] \"Community Charleston Relocation Request\" (2 left) \u2014 the Director\n  [RELOC_CAMHERST] \"Community Amherst Relocation Request\" (2 left) \u2014 the Director\n  [FLOODRELOC_S3] \"Shelter Bravo Flood Damage Relocation\" (2 left) \u2014 the Director\nincoming (counted against free space): Casework Alpha +27 (27 by vehicle; now 32/400, 341 free)\nroom to relocate people into now: Shelter Bravo 27 free; Shelter Alpha 0 free; Motel 3000 free (a relocation needs room for everyone it sends; a flooded route can still block a walk; each relocation request moves only the number of people it names, not the whole community)\nopen sites by map distance (closest first): 4: Motel 4 Trinity 5 Amherst 10 Charleston 10; 5: Trinity 4 Motel 4 Charleston 8 Amherst 9; 6: Trinity 5 Charleston 6 Motel 7 Amherst 9; 7: Trinity 9 Motel 11 Amherst 17 Charleston 18; 8: Motel 10 Trinity 11 Amherst 16 Charleston 18; 9: Trinity 12 Motel 15 Amherst 21 Charleston 22; 10: Trinity 6 Motel 8 Amherst 14 Charleston 14; 11: Charleston 3 Amherst 6 Motel 10 Trinity 14",
+    "result": "day 5 | budget 145500 | satisfaction 476 | roundsLeft 16\ntime: Day 5, round 1 of 4; each Proceed advances one round. Decision turns left, this one included: 16 (the game ends after Day 8). Spending is never blocked by the budget: it may go below $0.\nworkers: 1 trained and 14 untrained free (free units: 16); 0 trained and 0 untrained hired, not yet arrived; 9 working; 0 in training\nlogistics: vehiclesFree 0 vehicleLoad 100\ncosts: build 2000 hireUntrained 300 hireTrained 1000 train 500\nfacilities [name type status units/needUnits food pop/cap site; workforce units: trained worker = 2, untrained = 1; pop+N = N more already on their way]:\n  Shelter Bravo Shelter InUse 4/4 0 73/100 3\n  Casework Alpha CaseworkSite InUse 4/4 0 32+27/400 2\n  Kitchen Alpha Kitchen InUse 4/4 200 0/0 1\n  Shelter Alpha Shelter InUse 4/4 0 100/100 0\n  Community Charleston Community Passive 0/0 2900 400/600 0\n  Community Amherst Community Passive 0/0 2924 400/600 0\n  Community Trinity Community Passive 0/0 3000 400/600 0\n  Motel Motel Passive 0/0 0 0/3000 0\ntasks [id type \"title\" affects (roundsLeft)]:\n  other officers' tasks (get_tasks shows their options):\n  [RELOC_CCHARLESTON] \"Community Charleston Relocation Request\" (2 left), 100 people \u2014 the Director\n  [RELOC_CAMHERST] \"Community Amherst Relocation Request\" (2 left), 100 people \u2014 the Director\n  [FLOODRELOC_S3] \"Shelter Bravo Flood Damage Relocation\" (2 left), 73 people \u2014 the Director\nincoming (counted against free space): Casework Alpha +27 (27 by vehicle; now 32/400, 341 free)\nroom to relocate people into now: Shelter Bravo 27 free; Shelter Alpha 0 free; Motel 3000 free (a relocation needs room for everyone it sends; a flooded route can still block a walk; each relocation request moves only the number of people it names, not the whole community)\nopen sites by map distance (closest first): 4: Motel 4 Trinity 5 Amherst 10 Charleston 10; 5: Trinity 4 Motel 4 Charleston 8 Amherst 9; 6: Trinity 5 Charleston 6 Motel 7 Amherst 9; 7: Trinity 9 Motel 11 Amherst 17 Charleston 18; 8: Motel 10 Trinity 11 Amherst 16 Charleston 18; 9: Trinity 12 Motel 15 Amherst 21 Charleston 22; 10: Trinity 6 Motel 8 Amherst 14 Charleston 14; 11: Charleston 3 Amherst 6 Motel 10 Trinity 14",
     "tool": "read_state"
    },
    {
@@ -491,7 +491,7 @@
    {
     "args": {},
     "officer": "Lodging Officer",
-    "result": "day 5 | budget 145500 | satisfaction 476 | roundsLeft 16\ntime: Day 5, round 1 of 4; each Proceed advances one round. Decision turns left, this one included: 16 (the game ends after Day 8). Spending is never blocked by the budget: it may go below $0.\nworkers: freeTrained 1 freeUntrained 14 arrivingTrained 0 arrivingUntrained 0 working 9 inTraining 0 (free units: 16)\nlogistics: vehiclesFree 0 vehicleLoad 100\ncosts: build 2000 hireUntrained 300 hireTrained 1000 train 500",
+    "result": "day 5 | budget 145500 | satisfaction 476 | roundsLeft 16\ntime: Day 5, round 1 of 4; each Proceed advances one round. Decision turns left, this one included: 16 (the game ends after Day 8). Spending is never blocked by the budget: it may go below $0.\nworkers: 1 trained and 14 untrained free (free units: 16); 0 trained and 0 untrained hired, not yet arrived; 9 working; 0 in training\nlogistics: vehiclesFree 0 vehicleLoad 100\ncosts: build 2000 hireUntrained 300 hireTrained 1000 train 500",
     "tool": "get_workforce"
    },
    {
@@ -643,7 +643,7 @@
      "kind": "untrained"
     },
     "officer": "Workforce Officer",
-    "result": "[Standing order R1] Ran 1 action(s); 1 succeeded.\nResolved: hire_untrained 2\n  \u2705 Hire 2 untrained worker(s) ($300 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained up to 5  |  trained up to 5\n  train(count): up to 10 untrained",
+    "result": "[Standing order R1] Ran 1 action(s); 1 succeeded.\nResolved: hire_untrained 2\n  \u2705 Hire 2 untrained worker(s) ($300 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained or trained, any count in one call\n  train(count): up to 14 untrained",
     "tool": "hire"
    },
    {
@@ -858,7 +858,7 @@
      "kind": "untrained"
     },
     "officer": "Workforce Officer",
-    "result": "Ran 1 action(s); 1 succeeded.\nResolved: hire_untrained 3\n  \u2705 Hire 3 untrained worker(s) ($300 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained up to 5  |  trained up to 5\n  train(count): up to 6 untrained",
+    "result": "Ran 1 action(s); 1 succeeded.\nResolved: hire_untrained 3\n  \u2705 Hire 3 untrained worker(s) ($300 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained or trained, any count in one call\n  train(count): up to 6 untrained",
     "tool": "hire"
    },
    {
@@ -866,7 +866,7 @@
      "count": 2
     },
     "officer": "Workforce Officer",
-    "result": "Ran 1 action(s); 1 succeeded.\nResolved: train 2\n  \u2705 Train 2 untrained worker(s) ($500 each, 3 days)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained up to 5  |  trained up to 5\n  train(count): up to 6 untrained",
+    "result": "Ran 1 action(s); 1 succeeded.\nResolved: train 2\n  \u2705 Train 2 untrained worker(s) ($500 each, 3 days)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained or trained, any count in one call\n  train(count): up to 6 untrained",
     "tool": "train"
    },
    {
@@ -875,7 +875,7 @@
      "kind": "trained"
     },
     "officer": "Workforce Officer",
-    "result": "Ran 1 action(s); 1 succeeded.\nResolved: hire_trained 1\n  \u2705 Hire 1 trained worker(s) ($1000 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained up to 5  |  trained up to 5\n  train(count): up to 6 untrained",
+    "result": "Ran 1 action(s); 1 succeeded.\nResolved: hire_trained 1\n  \u2705 Hire 1 trained worker(s) ($1000 each)\n\nUpdated actions:\nWhat you can do now (call the action tools with these arguments):\n  hire(kind, count): untrained or trained, any count in one call\n  train(count): up to 6 untrained",
     "tool": "hire"
    }
   ]

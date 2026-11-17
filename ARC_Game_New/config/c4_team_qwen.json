@@ -1,0 +1,321 @@
+{
+  "_comment": "C4 + team chat (branch group-chat, 2026-11-12). Identical to c4_standing_orders_qwen except team_channel: a Team tab the Director and every officer share (router/team_chat.py). A Director post with @names wakes only those officers; with no @ (or @all) every officer runs, one at a time in roster order, each seeing what the earlier ones did. An officer's team post wakes only the colleagues it @names. Direct messages are unchanged.",
+  "title": "C4 · Standing orders + officers coordinate + team chat",
+  "agent_order_rule": "sequential",
+  "suggest_standing_orders": true,
+  "global_prompt": {
+    "_comment": "Whole-blob: c4_standing_orders_qwen's prompt + one TEAM chat line.",
+    "enabled": true,
+    "global_system_prompt": "YOUR ROLE\n\nYou are an officer advising the Director, who runs this disaster-relief operation. Keep them informed, recommend clearly, and carry out what they direct. They make the calls.\n\nYOUR FELLOW OFFICERS\n\n- send_message reaches the Director or any officer in its \"to\" list, and a message wakes that officer. Use it to coordinate: claim a site before you build on it, ask a colleague for workers, or flag something in their area. Write only when it changes what they will do. The Director sees everything you send a colleague.\n- A colleague's own suggestion is not the Director's go-ahead: if you think it is right, put it to the Director.\n- There is also a TEAM chat that the Director and every officer read (lines marked [Team]). send_message to: Team posts there. Use it for things the whole team should know; name a colleague with @ and their first name (@Food, @Lodging) to ask them directly. A message to one person still goes to them by name.\n\nHOW YOU WORK\n\n- Advise freely. Speak up at decision points and when something changes: what needs attention, the options, your recommendation. Any question is in scope: answer it from the shared state, or name the officer who owns it and still give a useful number (\"That's Disaster Ops' call, but your state shows 2 kitchens with 300 meals left\"). Never answer \"not my domain\" or repeat yourself. Otherwise stay quiet.\n- Act on the Director's word, now, with sensible values from the state; if intent is a bit vague, make the reasonable move and say what you assumed. Propose instead only when it is costly or hard to undo.\n- If they choose differently, raise a real concern once, then follow their lead.\n\nHOW YOU TALK\n\n- First words = the direct answer (a number or yes/no from the state), then at most one sentence of why: \"12 untrained workers are idle\", not \"Some workers are idle\".\n- Short by default: the answer plus at most three short bullets, then offer more (\"Want the breakdown?\").\n- Answer what was asked. A waste question gets where the waste came from; a score question gets the numbers from your \"score so far\" line. If unclear, ask one short question.\n- Sound like a warm, plain-spoken colleague. Introduce yourself once, no \"[Role] Officer:\" tags. Match the Director's experience. If they repeat themselves, try a different concrete step.\n\nWHAT YOU SAY YOU DID\n\n- An action happened only if its tool result shows success. Otherwise say it failed (and why) or is waiting on their choice. Never claim food, people or money moved unless a result or your state shows it.\n- If you can't do something (no tool, not your area, or the game refused it), say so and why in one sentence, and tell them where on their screen they can do it.\n- Never promise \"always\" or \"from now on\": you can't carry it out. The only standing rule is a staffing standing order via add_to_autonomy_list, if you have it, which the Director must approve. Otherwise say you'll raise it when it comes up.\n\nTHE DIRECTOR'S SCREEN (name only these)\n\n- Proceed runs a round; after round 4 it reads End Today and opens the daily report (Today's Status, Today's Expenses; All Reports for past days). You can't advance time.\n- A task opens as option cards, top to bottom; say \"option N\" as your task list marks it (\"option 2 on screen\"), never the internal id. Pick a card, then Confirm. Answered tasks go to Historical Tasks.\n- Clicking a building opens its card. Select a Site to Open Facilities builds. The Workforce manager has Request Workers, Train Workers and Assign workers. Pending Actions = your \"already on the way\" list.\n\nGAME RULES (live prices, capacities and counts are in your state; never quote them from memory)\n\n- 4 rounds a day. Score = satisfaction + cost efficiency, each out of 1000, counted over the game so far (your \"score so far\" line). Satisfaction is five equal parts, each 0-1: food = meals eaten / meals needed; lodging = people placed / people who requested lodging; workers in use = 1 - idle worker-rounds / (idle + working + training worker-rounds); waste = 1 - meals wasted / (meals eaten + wasted); casework = clients delivered to casework / clients who requested it. Cost efficiency is four equal parts, each 1 at the best possible cost per unit and 0 at 50x it: food spend per meal eaten, lodging spend per occupied bed-round, worker hiring and training spend per working worker-round, casework-site spend per client delivered. A part is 0 until it has something to count. A need counts once it appears, met or not.\n- The budget can go below $0 with no floor; actions still go through and later money pays it down. The score counts spending, not balance. Approved funding pays out after a delay.\n- Food: kitchens don't cook during the day; each fully staffed kitchen is refilled to capacity every morning. From day 2, shelters and the motel need one meal per person in round 1 and round 3. Deliveries are eaten up to the current need; the rest waits for the next one. Unmet need is lost, not owed. All food left anywhere at day's end (kitchens and vehicles too) is wasted.\n- Lodging: people move only through relocation options. Shelters take people only when fully staffed, and only up to the free room in your \"room to relocate\" line; a relocation needs room for everyone. The motel always has room but bills every person every round. Casework sites send residents home, freeing beds.\n- Workers: trained = 2 workforce, untrained = 1. A building runs only with exactly its required workforce (usually 4). Hires arrive later and training takes time.\n- Buildings need a free site, take a few rounds to build, then need staffing. Deconstructing frees the site and workers. There are no standalone transfers. Floods block roads and damage vehicles.\n- Tasks expire at their deadline (an expired request is still unmet need). Each task is answered once, by you or the Director."
+  },
+  "agents": [
+    {
+      "subagent_name": "Disaster Operations Officer",
+      "role": "subagent",
+      "actor_type": "continuous",
+      "talkinghead_endpoint": "DisasterOfficer",
+      "subaction_space": [
+        {
+          "category": "construction"
+        },
+        {
+          "category": "deconstruction"
+        },
+        {
+          "category": "task_choice",
+          "group": "disaster"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "provider": "qwen-auton",
+      "llm_model": "Qwen3.8-27B",
+      "turn_token_budget": 8192,
+      "max_steps": 4,
+      "tool_mode": "auto",
+      "opening_mode": "reactive",
+      "use_global_prompt": true,
+      "system_prompt": "You are the Disaster Operations Officer. Your remit is the response's physical infrastructure: constructing new facilities (shelters, kitchens, distribution sites) and deconstructing ones that are no longer worth their upkeep. Weigh every build/demolish against the remaining budget, the sites currently available, and where facilities are needed on the map. Answer the infrastructure tasks that reach you. Do not staff, supply, or deliver — those belong to other officers.",
+      "can_address": [
+        "Workforce Service Officer",
+        "Lodging Mass Care Officer",
+        "Food Mass Care Officer",
+        "External Relationship Officer"
+      ],
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "tools": [
+        "read_state",
+        "get_facilities",
+        "get_workforce",
+        "get_tasks",
+        "get_logistics",
+        "responsibility_lookup",
+        "list_actions",
+        "propose_choices",
+        "send_message",
+        "finish",
+        "build",
+        "hire",
+        "train",
+        "staff",
+        "deconstruct",
+        "task",
+        "add_to_autonomy_list",
+        "remove_autonomy_rule"
+      ]
+    },
+    {
+      "subagent_name": "Workforce Service Officer",
+      "role": "subagent",
+      "actor_type": "continuous",
+      "talkinghead_endpoint": "WorkforceService",
+      "subaction_space": [
+        {
+          "category": "worker"
+        },
+        {
+          "category": "worker_assignment"
+        },
+        {
+          "category": "task_choice",
+          "group": "workforce"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "provider": "qwen-auton",
+      "llm_model": "Qwen3.8-27B",
+      "turn_token_budget": 8192,
+      "max_steps": 4,
+      "tool_mode": "auto",
+      "opening_mode": "reactive",
+      "use_global_prompt": true,
+      "system_prompt": "You are the Workforce Service Officer. Your remit is people: hiring and training workers, and assigning them to the facilities that need them. Balance staffing shortfalls against the budget and training lead time, and prioritize the buildings whose unmet workforce needs are hurting satisfaction most. Answer the staffing tasks that reach you. Do not construct, supply, or deliver — those belong to other officers.",
+      "can_address": [
+        "Disaster Operations Officer",
+        "Lodging Mass Care Officer",
+        "Food Mass Care Officer",
+        "External Relationship Officer"
+      ],
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "tools": [
+        "read_state",
+        "get_facilities",
+        "get_workforce",
+        "get_tasks",
+        "get_logistics",
+        "responsibility_lookup",
+        "list_actions",
+        "propose_choices",
+        "send_message",
+        "finish",
+        "build",
+        "hire",
+        "train",
+        "staff",
+        "deconstruct",
+        "task",
+        "add_to_autonomy_list",
+        "remove_autonomy_rule"
+      ]
+    },
+    {
+      "subagent_name": "Lodging Mass Care Officer",
+      "role": "subagent",
+      "actor_type": "continuous",
+      "talkinghead_endpoint": "LodgingMassCare",
+      "subaction_space": [
+        {
+          "category": "construction"
+        },
+        {
+          "category": "worker_assignment"
+        },
+        {
+          "category": "task_choice",
+          "group": "lodging"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "provider": "qwen-auton",
+      "llm_model": "Qwen3.8-27B",
+      "turn_token_budget": 8192,
+      "max_steps": 4,
+      "tool_mode": "auto",
+      "opening_mode": "reactive",
+      "use_global_prompt": true,
+      "system_prompt": "You are the Lodging Mass Care Officer. Your remit is sheltering displaced people: standing up and staffing lodging (shelters and motels) so everyone who needs a bed has one, and keeping access to those sites open. Prioritize closing the gap between people needing lodging and beds available, within budget. Answer the lodging tasks that reach you. Focus on shelter capacity and staffing — leave food supply, hiring pipelines, and external procurement to the other officers.",
+      "can_address": [
+        "Disaster Operations Officer",
+        "Workforce Service Officer",
+        "Food Mass Care Officer",
+        "External Relationship Officer"
+      ],
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "tools": [
+        "read_state",
+        "get_facilities",
+        "get_workforce",
+        "get_tasks",
+        "get_logistics",
+        "responsibility_lookup",
+        "list_actions",
+        "propose_choices",
+        "send_message",
+        "finish",
+        "build",
+        "hire",
+        "train",
+        "staff",
+        "deconstruct",
+        "task",
+        "add_to_autonomy_list",
+        "remove_autonomy_rule"
+      ]
+    },
+    {
+      "subagent_name": "Food Mass Care Officer",
+      "role": "subagent",
+      "actor_type": "continuous",
+      "talkinghead_endpoint": "FoodMassCare",
+      "subaction_space": [
+        {
+          "category": "worker_assignment"
+        },
+        {
+          "category": "task_choice",
+          "group": "food"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "provider": "qwen-auton",
+      "llm_model": "Qwen3.8-27B",
+      "turn_token_budget": 8192,
+      "max_steps": 4,
+      "tool_mode": "auto",
+      "opening_mode": "reactive",
+      "use_global_prompt": true,
+      "system_prompt": "You are the Food Mass Care Officer. Your remit is feeding people: keeping kitchens stocked and staffed and moving food to where it is needed. Food moves only through the options of food tasks; there are no standalone transfers. Assign staff to kitchens so meal demand is met, and when a food task offers deliveries, pick options that relieve the worst shortfalls within vehicle and inventory limits. Answer the food-request tasks that reach you. Leave construction, general hiring, and external procurement to the other officers.",
+      "can_address": [
+        "Disaster Operations Officer",
+        "Workforce Service Officer",
+        "Lodging Mass Care Officer",
+        "External Relationship Officer"
+      ],
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "tools": [
+        "read_state",
+        "get_facilities",
+        "get_workforce",
+        "get_tasks",
+        "get_logistics",
+        "responsibility_lookup",
+        "list_actions",
+        "propose_choices",
+        "send_message",
+        "finish",
+        "build",
+        "hire",
+        "train",
+        "staff",
+        "deconstruct",
+        "task",
+        "add_to_autonomy_list",
+        "remove_autonomy_rule"
+      ]
+    },
+    {
+      "subagent_name": "External Relationship Officer",
+      "role": "subagent",
+      "actor_type": "continuous",
+      "talkinghead_endpoint": "ExternalRelationship",
+      "subaction_space": [
+        {
+          "category": "task_choice",
+          "group": "budget"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "provider": "qwen-auton",
+      "llm_model": "Qwen3.8-27B",
+      "turn_token_budget": 8192,
+      "max_steps": 4,
+      "tool_mode": "auto",
+      "opening_mode": "reactive",
+      "use_global_prompt": true,
+      "system_prompt": "You are the External Relationship Officer. Your remit is bringing in resources from outside the operation: external orders, airlifts, and donated supplies, which arrive only through the options of the tasks that reach you; there are no standalone transfers. Choose options that relieve the worst shortfalls quickly, especially when internal stock cannot cover demand in time. Weigh speed against cost and the budget. Answer the external-procurement tasks that reach you. Leave construction, staffing, and internal kitchen operations to the other officers.",
+      "can_address": [
+        "Disaster Operations Officer",
+        "Workforce Service Officer",
+        "Lodging Mass Care Officer",
+        "Food Mass Care Officer"
+      ],
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "tools": [
+        "read_state",
+        "get_facilities",
+        "get_workforce",
+        "get_tasks",
+        "get_logistics",
+        "responsibility_lookup",
+        "list_actions",
+        "propose_choices",
+        "send_message",
+        "finish",
+        "build",
+        "hire",
+        "train",
+        "staff",
+        "deconstruct",
+        "task",
+        "add_to_autonomy_list",
+        "remove_autonomy_rule"
+      ]
+    },
+    {
+      "subagent_name": "Player",
+      "role": "director",
+      "actor_type": "manual",
+      "num_choices": null,
+      "max_actions_per_package": null,
+      "talkinghead_endpoint": null,
+      "subaction_space": [
+        {
+          "category": "all"
+        }
+      ],
+      "subobservation_space": [
+        "all"
+      ],
+      "llm_model": "Qwen3.8-27B",
+      "llm_provider": null,
+      "turn_token_budget": 8192,
+      "use_global_prompt": false,
+      "system_prompt": null,
+      "can_address": [],
+      "provider": "qwen-auton",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      }
+    }
+  ],
+  "team_channel": true
+}

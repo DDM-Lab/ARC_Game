@@ -56,6 +56,7 @@ except ImportError:
 
 from cora.llm import accepts_temperature, resolve_api_key  # noqa: E402
 from cora.tools import TOOLS, openai_tools  # noqa: E402
+from router.prompt_texts import prompt_text  # noqa: E402
 
 ACTION_TOOL_NAMES = [t["name"] for t in TOOLS]
 
@@ -893,15 +894,7 @@ def _text_tool_step(messages, tools, agent_cfg) -> Dict[str, Any]:
     transcript = _render_messages_for_text(messages)
 
     instruction = (
-        "You are an agent that acts by emitting exactly ONE JSON object and nothing else.\n"
-        "Choose one of the available tools, or finish.\n\n"
-        f"AVAILABLE TOOLS:\n{tool_doc}\n\n"
-        "Respond with a single JSON object, one of:\n"
-        '  {\"tool\": \"<tool_name>\", \"arguments\": { ... }}\n'
-        '  {\"final\": \"<message to the director>\"}\n'
-        "Do not wrap it in markdown fences. Do not add commentary.\n\n"
-        f"CONVERSATION SO FAR:\n{transcript}\n\n"
-        "Your JSON response:"
+        prompt_text("system", "text_tool_mode", tools=tool_doc, transcript=transcript)
     )
 
     raw = _plain_completion(instruction, agent_cfg, provider)

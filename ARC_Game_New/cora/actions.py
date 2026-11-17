@@ -182,6 +182,12 @@ _TOOL_BUILDING = {"Kitchen": "kitchen", "Shelter": "shelter", "CaseworkSite": "c
 _TOOL_RESOURCE = {"FoodPacks": "food", "Population": "people"}
 
 
+# The action_type (a subaction_space category) each typed tool of cora.tools acts through.
+TOOL_ACTION_TYPE = {"build": "construction", "hire": "worker", "train": "worker",
+                    "staff": "worker_assignment", "deconstruct": "deconstruction",
+                    "task": "task_choice", "transfer": "resource_transfer"}
+
+
 def as_tool_call(action: dict) -> tuple:
     """A menu action as the equivalent typed tool call (name, args) of cora.tools, so a policy that
     picks from the menu acts through cora.executor like a model does. A worker_assignment

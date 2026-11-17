@@ -298,6 +298,31 @@ async def test_emergent_unchanged():
         print(f"[4] EMERGENT unchanged ok: full palette, executed={executed}")
 
 
+async def test_unprompted_finish_note_not_posted():
+    """2026-11-16 playtests A and C: a round-start finish(note=...) was posted to the Director
+    every round ("All facilities fully staffed... No action needed this turn." 17 times), past
+    the stay-quiet rule and the order/task-claim checks send_message has. Unprompted, the note
+    stays in the transcript; a Director-triggered turn still posts it as the reply."""
+    note = "All facilities fully staffed. No action needed this turn."
+
+    def fake_run_tool_step(messages, tools, agent_cfg, tool_mode):
+        return {"content": "", "tool_calls": [{"id": "f", "name": "finish",
+                                               "arguments": {"note": note}}]}
+    for prompted in (False, True):
+        with tempfile.TemporaryDirectory() as td:
+            cfg, sess = make_session(td, reactive=True)
+            _executed, responses = instrument(sess)
+            routerkit.patch("run_tool_step", fake_run_tool_step)
+            routerkit.patch("_enumerate_actions", fake_enumerate)
+            if prompted:
+                await sess._run_continuous_for_message(food_officer(cfg))
+                assert responses == [note], responses
+            else:
+                await sess._run_continuous_concurrent(food_officer(cfg))
+                assert responses == [], responses
+    print("[7] UNPROMPTED finish note kept out of the chat ok")
+
+
 async def main():
     await test_unprompted_brief_only()
     await test_spoken_to_may_act()
@@ -305,6 +330,7 @@ async def main():
     await test_no_director_echo()
     await test_telemetry_wired()
     await test_emergent_unchanged()
+    await test_unprompted_finish_note_not_posted()
     print("\nALL REACTIVE-AUTONOMY TESTS PASSED ✓")
 
 

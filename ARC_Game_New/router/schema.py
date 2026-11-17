@@ -251,6 +251,8 @@ class Bundle(BaseModel):
     tool_descriptions: Optional[dict] = None
     # Officers may suggest automating a task kind that keeps coming back (default on).
     suggest_standing_orders: Optional[bool] = None
+    # A team chat shared by the Director and every officer (default off).
+    team_channel: Optional[bool] = None
     tools: list = Field(default_factory=list)
 
     @field_validator("tool_descriptions")

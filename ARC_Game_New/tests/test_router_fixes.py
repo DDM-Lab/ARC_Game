@@ -144,10 +144,75 @@ async def _run_retry_cap():
     print("[C] PER-TURN-RETRY-CAP ok (identical hard-fail dispatched once)")
 
 
+def _kitchen_needs_staff_state():
+    gs = _base_state(1)
+    gs["mapState"] = {"facilities": [
+        {"facilityName": "Kitchen Alpha", "buildingType": "Kitchen", "buildingStatus": "NeedWorker",
+         "assignedWorkforce": 0, "requiredWorkforce": 4, "currentPopulation": 0,
+         "populationCapacity": 0, "resources": {"foodPacks": 0}}]}
+    return gs
+
+
+async def test_staff_outside_scope_refused():
+    """2026-11-16 playtest B: staff() synthesizes its assignment from the facilities rather than
+    the scoped menu, so an officer with no worker_assignment scope staffed buildings (standing
+    order R1 on Disaster Operations). It is refused now, naming who owns it; an officer whose
+    scope covers the building still staffs it."""
+    from router import scope
+    from test_reactive_officers import instrument, make_session
+    # The real scope filter (test_propose_calls installs a pass-through one and leaves it).
+    saved = routerkit.originals("filter_actions")
+    routerkit.patch("filter_actions", scope.filter_actions)
+    try:
+        await _staff_scope_checks(instrument, make_session)
+    finally:
+        routerkit.restore(saved)
+
+
+async def _staff_scope_checks(instrument, make_session):
+    with tempfile.TemporaryDirectory() as td:
+        cfg, sess = make_session(td, reactive=True)
+        executed, _ = instrument(sess)
+        gs = _kitchen_needs_staff_state()
+        sess._latest_game_state = gs
+        by_name = {a.subagent_name: a for a in cfg.agents}
+        call = {"name": "staff", "arguments": {"site": "Kitchen Alpha"}}
+
+        workforce = by_name["Workforce Officer"]          # scope: worker (hire/train) only
+        text, *_rest, meta = await sess._dispatch_continuous_tool(workforce, call, gs, [], [])
+        assert executed == [] and meta["executed"] == 0, (executed, text)
+        assert "outside your area" in text and "Food Officer" in text, text
+
+        food = by_name["Food Officer"]                    # scope: Kitchen worker_assignment
+        text, *_rest, meta = await sess._dispatch_continuous_tool(food, call, gs, [], [])
+        assert meta["executed"] == 1 and len(executed) == 1, text
+
+
+def test_hire_menu_shows_no_bundle_cap():
+    """2026-11-16 playtest B: the menu said "untrained up to 5" (the bundle size) though hire
+    takes any count, and an officer hired 5 four times, one call per step."""
+    from cora import executor
+    from cora.actions import enumerate_actions
+    from test_reactive_officers import make_session
+    with tempfile.TemporaryDirectory() as td:
+        _cfg, sess = make_session(td, reactive=True)
+        gs = _base_state(1)
+        actions = [a for a in enumerate_actions(gs) if a["action_type"] == "worker"]
+        text = sess._render_options_compact(actions, gs)
+        assert "hire(kind, count): untrained or trained, any count in one call" in text, text
+        assert "up to 5" not in text
+        resolved, tr = executor.plan_turn([("hire", {"kind": "untrained", "count": 20})],
+                                          executor.Menu(actions, gs))
+        assert resolved[0].status == "resolved"
+        assert sum(tr.actions[i]["worker"]["quantity"] for i in resolved[0].action_indices) == 20
+
+
 async def main():
     test_reward_via_gym_scorer()
     test_propose_not_counted_failed()
     await _run_retry_cap()
+    await test_staff_outside_scope_refused()
+    test_hire_menu_shows_no_bundle_cap()
     print("\nALL ROUTER-FIX TESTS PASSED ✓")
 
 
