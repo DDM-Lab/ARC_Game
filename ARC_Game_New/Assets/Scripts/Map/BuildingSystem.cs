@@ -127,7 +127,7 @@ public class BuildingSystem : MonoBehaviour
         if (selectedSite != null)
         {
             string siteName = selectedSite.name;
-            CreateBuildingImmediately(selectedSite, buildingType);
+            CreateBuildingImmediately(selectedSite, buildingType, byPlayer: true);
             // Human direct game action (bypasses ActionExecutor / the agent path).
             GameLogPanel.Instance?.LogUIInteraction("game_action", "construction",
                 $"building={buildingType} | site={siteName}");
@@ -159,8 +159,13 @@ public class BuildingSystem : MonoBehaviour
     /// <summary>Returns whether construction actually STARTED: a build at a site already
     /// consumed is a silent no-op in the game, and ActionExecutor/GameSnapshot need to tell
     /// the difference (v1_fixes). Upstream's signature is void; the bool is ours and both
-    /// callers depend on it.</summary>
-    public bool CreateBuildingImmediately(AbandonedSite site, BuildingType buildingType)
+    /// callers depend on it.
+    /// <paramref name="byPlayer"/>: the player clicked Open. Only then can the one-time "Convert
+    /// into ...?" confirmation appear. An officer's build (ActionExecutor) or a snapshot restore
+    /// builds at once: the box would otherwise pop up on the player's screen for an action they
+    /// never took, and a Cancel there silently dropped a build the officer had already reported.
+    /// The player's own first build still shows the box.</summary>
+    public bool CreateBuildingImmediately(AbandonedSite site, BuildingType buildingType, bool byPlayer = false)
     {
         if (!site.IsAvailable())
         {
@@ -170,15 +175,8 @@ public class BuildingSystem : MonoBehaviour
         }
 
         // Check if this is the first time constructing
-        if (FirstTimeActionTracker.Instance != null && FirstTimeActionTracker.Instance.IsFirstConstruct())
+        if (byPlayer && FirstTimeActionTracker.Instance != null && FirstTimeActionTracker.Instance.IsFirstConstruct())
         {
-            // Headless/gym: no popup to confirm — complete the tutorial gate and
-            // build synchronously so we can report a real success/failure.
-            if (Application.isBatchMode)
-            {
-                FirstTimeActionTracker.Instance.MarkConstructCompleted();
-                return PerformConstruction(site, buildingType);
-            }
             if (ConfirmationPopup.Instance != null)
             {
                 ConfirmationPopup.Instance.ShowPopup(
