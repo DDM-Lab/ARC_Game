@@ -308,6 +308,20 @@ public class FloodSystem : MonoBehaviour
         Debug.Log($"Found {blockingTileCount} blocking tiles, affecting {blockedPositions.Count} positions total");
     }
 
+    /// <summary>The forest/mountain tiles themselves (not the radius they block).</summary>
+    public List<Vector3Int> GetBlockingTiles()
+    {
+        var tiles = new List<Vector3Int>();
+        if (terrainBlockingTilemap == null || terrainBlockingTiles == null) return tiles;
+        BoundsInt b = terrainBlockingTilemap.cellBounds;
+        foreach (Vector3Int p in b.allPositionsWithin)
+        {
+            TileBase t = terrainBlockingTilemap.GetTile(p);
+            if (t != null && IsBlockingTile(t)) tiles.Add(p);
+        }
+        return tiles;
+    }
+
     bool IsBlockingTile(TileBase tile)
     {
         foreach (TileBase blockingTile in terrainBlockingTiles)
@@ -810,6 +824,20 @@ public class FloodSystem : MonoBehaviour
     {
         Vector3Int gridPos = floodTilemap.WorldToCell(worldPosition);
         return IsFloodedAt(gridPos);
+    }
+
+    /// <summary>
+    /// A facility is flood-affected when any tile of the 3x3 square around its position is
+    /// flooded. The one rule behind the morning report's "N shelters flooded" count and the
+    /// facility panel's Flood Status, so the two never disagree.
+    /// </summary>
+    public bool IsNearFlood(Vector3 facilityPos)
+    {
+        for (int x = -1; x <= 1; x++)
+            for (int y = -1; y <= 1; y++)
+                if (IsFloodedAt(facilityPos + new Vector3(x, y, 0)))
+                    return true;
+        return false;
     }
 
     public HashSet<Vector3Int> GetAllFloodPositions()

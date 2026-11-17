@@ -3408,6 +3408,10 @@ public class TaskSystem : MonoBehaviour
             taskType = task.taskType.ToString(),
             affectedFacility = task.affectedFacility,
             roundsRemaining = task.roundsRemaining,
+            messages = task.agentMessages
+                .Where(m => m != null && !string.IsNullOrEmpty(m.messageText))
+                .Select(m => task.ResolvePlaceholders(m.messageText, plainFacilityName: true, foodAmountOverride: liveFood))
+                .ToList(),
             choices = choices
         };
     }
@@ -3541,6 +3545,7 @@ public class TaskSystem : MonoBehaviour
 
         // Flood state
         mapState.floodState = GetFloodState();
+        mapState.mapGrid = GetMapGrid();
 
         // Collect abandoned sites
         mapState.abandonedSites = new List<AbandonedSiteState>();
@@ -3583,9 +3588,30 @@ public class TaskSystem : MonoBehaviour
             int floodTileCount = floodSystem.GetFloodTileCount();
             floodState.isActive = floodTileCount > 0;
             floodState.waterLevel = floodTileCount;
+            floodState.floodedTiles = Cells(floodSystem.GetAllFloodPositions());
         }
 
         return floodState;
+    }
+
+    static List<GridCell> Cells(IEnumerable<Vector3Int> tiles) =>
+        tiles.OrderBy(t => t.x).ThenBy(t => t.y).Select(t => new GridCell { x = t.x, y = t.y }).ToList();
+
+    /// <summary>The static map (MapGrid). Rebuilt per export: MapConfigApplier can repaint the
+    /// terrain after load, and a 28x20 scan is negligible next to the rest of the payload.</summary>
+    private MapGrid GetMapGrid()
+    {
+        FloodSystem fs = FindObjectOfType<FloodSystem>();
+        if (fs == null || fs.groundTilemap == null) return null;
+        RoadTilemapManager rm = FindObjectOfType<RoadTilemapManager>();
+        BoundsInt b = fs.groundTilemap.cellBounds;
+        return new MapGrid
+        {
+            xMin = b.xMin, yMin = b.yMin, width = b.size.x, height = b.size.y,
+            river = Cells(fs.GetAllRiverPositions()),
+            forest = Cells(fs.GetBlockingTiles()),
+            roads = rm != null ? Cells(rm.GetAllRoadPositions()) : new List<GridCell>(),
+        };
     }
 
     private EnvironmentalConditions GetEnvironmentalConditions()

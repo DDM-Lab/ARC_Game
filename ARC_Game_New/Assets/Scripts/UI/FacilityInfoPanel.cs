@@ -407,17 +407,11 @@ public class FacilityInfoPanel : MonoBehaviour
         }
     }
 
-    bool IsAffectedByFlood(GameObject facilityObj)
-    {
-        // Check if there's a FloodSystem and if this facility is flooded
-        if (FloodSystem.Instance != null)
-        {
-            // You might need to implement this method in FloodSystem
-            // For now, return false as placeholder
-            return false;
-        }
-        return false;
-    }
+    // The morning report's rule (FloodSystem.IsNearFlood): this used to be a stub that always
+    // read "Clear", even for a shelter the report had just called flooded.
+    bool IsAffectedByFlood(GameObject facilityObj) =>
+        FloodSystem.Instance != null && facilityObj != null
+        && FloodSystem.Instance.IsNearFlood(facilityObj.transform.position);
 
     void UpdateTasksList(MonoBehaviour facility)
     {

@@ -3452,25 +3452,22 @@ bool ExecuteFoodDelivery(AgentChoice choice, bool immediate)
             UpdateActionButtons();
             UpdateChoiceValidation();
 
-            // control player input field status
+            // The chat input stays usable while the officer's messages type out. It used to be
+            // made non-interactable for that whole time (several seconds every time a task opens),
+            // and Selectable drops the EventSystem selection when it goes non-interactable: a click
+            // in the box did nothing, text typed meanwhile went nowhere, and a field the player had
+            // already focused lost focus when the next message began typing.
+            bool live = currentTask.status.Equals(TaskStatus.Active);
             if (playerInputField != null)
-            {
-                playerInputField.interactable = !isTyping;
-            }
+                playerInputField.interactable = live;
             if (sendButton != null)
-            {
-                sendButton.interactable = !isTyping;
-            }
-            if (currentTask != null && !currentTask.status.Equals(TaskStatus.Active))
+                sendButton.interactable = live;
+            if (!live)
             {
                 if (laterButton != null)
                     laterButton.interactable = false;
                 if (confirmButton != null)
                     confirmButton.interactable = false;
-                if (playerInputField != null)
-                    playerInputField.interactable = false;
-                if (sendButton != null)
-                    sendButton.interactable = false;
             }
         }
     }

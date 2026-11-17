@@ -16,6 +16,9 @@ public class TaskContext
     public string taskType;
     public string affectedFacility;
     public int roundsRemaining;
+    // The card's message lines as the player reads them (placeholders resolved): group sizes,
+    // the casework source, the morning report's weather and flood outlook.
+    public List<string> messages;
     // Choices the task offers, if any (bare minimum: id + text). Select one via
     // the gym 'select_task_choice' action / the UI. Empty for non-choice tasks.
     public List<TaskChoiceBrief> choices;
@@ -204,7 +207,32 @@ public class MapState
     public List<VehicleState> vehicles;
     public int totalPopulation;
     public FloodState floodState;
+    public MapGrid mapGrid;
     public List<AbandonedSiteState> abandonedSites;
+}
+
+/// <summary>One map tile (grid cell coordinates, as on the flood and road tilemaps).</summary>
+[System.Serializable]
+public class GridCell
+{
+    public int x;
+    public int y;
+}
+
+/// <summary>
+/// The static map the player sees: its bounds, river, forest (the blocking tiles that slow a
+/// flood) and road tiles. The surrogate exports the same fields (oracle/sim/export.py _map_grid).
+/// </summary>
+[System.Serializable]
+public class MapGrid
+{
+    public int xMin;
+    public int yMin;
+    public int width;
+    public int height;
+    public List<GridCell> river;
+    public List<GridCell> forest;
+    public List<GridCell> roads;
 }
 
 [System.Serializable]
@@ -257,6 +285,8 @@ public class FloodState
     public int affectedRoads;
     public List<string> blockedRoutes;
     public float waterLevel;
+    // The flooded tiles themselves, as drawn on the map.
+    public List<GridCell> floodedTiles;
 }
 
 [System.Serializable]

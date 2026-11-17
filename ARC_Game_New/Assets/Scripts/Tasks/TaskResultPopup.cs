@@ -91,19 +91,22 @@ public class TaskResultPopup : MonoBehaviour
             };
         }
         
+        // Every path that actually stops a delivery (flooded vehicle, cancellation, overnight food)
+        // passes its own reason; no reason means the task simply ran out of time.
+        bool timedOut = string.IsNullOrEmpty(reason);
         if (reasonText != null)
         {
-            if (string.IsNullOrEmpty(reason))
+            if (timedOut)
             {
                 reason = GetDefaultReason(task);
             }
             reasonText.text = reason;
         }
 
-        PopulateDeliveryDetails(task);
+        PopulateDeliveryDetails(task, timedOut);
     }
 
-    void PopulateDeliveryDetails(GameTask task)
+    void PopulateDeliveryDetails(GameTask task, bool timedOut)
     {
         bool hasLinkedDeliveries = task.linkedDeliveryTaskIds != null && task.linkedDeliveryTaskIds.Count > 0;
 
@@ -115,21 +118,8 @@ public class TaskResultPopup : MonoBehaviour
         // Use the first linked delivery for display (most tasks link one delivery)
         int deliveryId = task.linkedDeliveryTaskIds[0];
 
-        DeliveryTask delivery = null;
-        Vehicle vehicle = null;
-
-        if (DeliverySystem.Instance != null)
-        {
-            vehicle = DeliverySystem.Instance.GetVehicleForTask(deliveryId);
-
-            // Search active and pending lists for the delivery task data
-            foreach (var d in DeliverySystem.Instance.GetActiveTasks())
-                if (d.taskId == deliveryId) { delivery = d; break; }
-
-            if (delivery == null)
-                foreach (var d in DeliverySystem.Instance.GetPendingTasks())
-                    if (d.taskId == deliveryId) { delivery = d; break; }
-        }
+        DeliveryTask delivery = FindDeliveryUnderWay(deliveryId);
+        Vehicle vehicle = DeliverySystem.Instance != null ? DeliverySystem.Instance.GetVehicleForTask(deliveryId) : null;
 
         if (delivery == null) return;
 
@@ -169,13 +159,17 @@ public class TaskResultPopup : MonoBehaviour
             deliveryPhaseText.text = phase;
         }
 
-        // Note — context about what happens next
+        // Note — context about what happens next. A timed-out Incomplete task is one whose deadline
+        // passed while this delivery was still listed as under way (TaskSystem.CheckExpiredTasks ->
+        // SetTaskIncomplete); that path does not halt the delivery. No path applies a satisfaction
+        // penalty any more (disabled in TaskSystem.HandleDeliveryFailure), so none is claimed.
         if (deliveryNoteText != null)
         {
             deliveryNoteText.text = task.status switch
             {
-                TaskStatus.Incomplete =>
-                    "The delivery has been halted. Satisfaction penalty has been applied.",
+                TaskStatus.Incomplete => timedOut
+                    ? "The deadline passed before this delivery arrived. The delivery is still under way."
+                    : "The delivery has been halted.",
                 TaskStatus.Expired =>
                     "The deadline has passed. The delivery may still be in progress but no longer counts toward the task.",
                 TaskStatus.Completed =>
@@ -184,6 +178,21 @@ public class TaskResultPopup : MonoBehaviour
             };
         }
     }
+
+    /// <summary>The delivery with this id if it is still pending or active, else null.</summary>
+    static DeliveryTask FindDeliveryUnderWay(int deliveryId)
+    {
+        if (DeliverySystem.Instance == null) return null;
+        foreach (var d in DeliverySystem.Instance.GetActiveTasks())
+            if (d.taskId == deliveryId) return d;
+        foreach (var d in DeliverySystem.Instance.GetPendingTasks())
+            if (d.taskId == deliveryId) return d;
+        return null;
+    }
+
+    static bool HasDeliveryStillUnderWay(GameTask task) =>
+        task.linkedDeliveryTaskIds != null
+        && task.linkedDeliveryTaskIds.Exists(id => FindDeliveryUnderWay(id) != null);
 
     static string GetBuildingDisplayName(MonoBehaviour building)
     {
@@ -211,8 +220,13 @@ public class TaskResultPopup : MonoBehaviour
                     return "Task expired.";
             
             case TaskStatus.Incomplete:
+                // A delivery that actually failed reaches here through HandleDeliveryFailure, which
+                // always passes its own reason. Without one, the deadline ran out first -- and the
+                // delivery may well still be driving, so "delivery failed" would be false.
+                if (HasDeliveryStillUnderWay(task))
+                    return "Task incomplete - the deadline passed while the delivery was still on the road.";
                 if (task.linkedDeliveryTaskIds != null && task.linkedDeliveryTaskIds.Count > 0)
-                    return "Task incomplete - delivery failed.";
+                    return "Task incomplete - the delivery did not arrive before the deadline.";
                 else
                     return "Task incomplete - requirements not met.";
             

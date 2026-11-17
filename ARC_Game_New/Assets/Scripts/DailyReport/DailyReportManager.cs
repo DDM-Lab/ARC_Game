@@ -141,6 +141,12 @@ public class DailyReportManager : MonoBehaviour
         // UpdateDayButtonStates() below won't run (and re-enable the right ones) until reportUI's
         // own animation finishes, and Button.interactable otherwise keeps whatever state (or
         // Unity's default true) it was last left in, letting a click land mid-animation.
+        //
+        // Highlight today's tab before the panel fades in. The strip used to be updated only after
+        // the whole reveal animation (UpdateDayButtonStates at the end), so for those seconds it
+        // still showed the previous report's selection: the Day N report opened with Day N-1 lit.
+        int currentDay = globalClock != null ? globalClock.GetCurrentDay() : 1;
+        UpdateDayButtonStates(currentDay);
         SetDayButtonsInteractable(false);
 
         if (reportUI != null)
@@ -150,8 +156,6 @@ public class DailyReportManager : MonoBehaviour
 
         // Do the existing fade in animation first
         yield return StartCoroutine(FadeInReport());
-
-        int currentDay = globalClock != null ? globalClock.GetCurrentDay() : 1;
 
         // Hide next day button if game ended
         if (currentDay >= finalDay && nextDayButton != null)

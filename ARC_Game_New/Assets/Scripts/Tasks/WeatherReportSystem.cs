@@ -241,23 +241,7 @@ public class WeatherReportSystem : MonoBehaviour
         return count;
     }
     
-    bool IsFloodAffected(Vector3 facilityPos)
-    {
-        if (floodSystem == null) return false;
-        
-        // Check 1-tile radius around facility
-        for (int x = -1; x <= 1; x++)
-        {
-            for (int y = -1; y <= 1; y++)
-            {
-                Vector3 checkPos = facilityPos + new Vector3(x, y, 0);
-                if (floodSystem.IsFloodedAt(checkPos))
-                    return true;
-            }
-        }
-        
-        return false;
-    }
+    bool IsFloodAffected(Vector3 facilityPos) => floodSystem != null && floodSystem.IsNearFlood(facilityPos);
     
     void OnDestroy()
     {

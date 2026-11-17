@@ -263,6 +263,13 @@ public class AgentChoiceUI : MonoBehaviour
             statRT.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, target);
         if (sectionRT != null)
             sectionRT.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, target);
+        // The checkbox column too. Its Button is centred in ButtonSection, which the prefab
+        // authors at height 0; with the root group now top-aligned and no longer driving child
+        // heights (above), that zero-height column sat on the card's top edge, so the checkbox
+        // was drawn across the border between this card and the one above it.
+        if (choiceButton != null && choiceButton.transform.parent is RectTransform buttonColumnRT
+            && buttonColumnRT != rootRT)
+            buttonColumnRT.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, target);
         rootRT.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, target);
 
         // Publish to the parent conversation VerticalLayoutGroup so it reserves

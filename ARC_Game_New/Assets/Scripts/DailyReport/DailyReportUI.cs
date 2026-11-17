@@ -361,6 +361,9 @@ public class DailyReportUI : MonoBehaviour
         }
 
         UpdateBottomPanels(metrics);
+        // REMAINING is otherwise first written by DisplayLiveStatusSection, the last step of the
+        // reveal animation, so for its first seconds the report showed the previous day's balance.
+        UpdateCurrentBudgetText();
         SaveCompletedReportToHistory();
 
         LogDailyReportAsDisplayed();
@@ -921,11 +924,13 @@ public class DailyReportUI : MonoBehaviour
         numberText.text = $"{toValue:F0}";
     }
 
+    /// <summary>The receipt's REMAINING line: the budget at the end of the day this report is for
+    /// (metrics.endingBudget, recorded when the report was generated), so a past day's report shows
+    /// that day's balance rather than today's.</summary>
     void UpdateCurrentBudgetText()
     {
-        if (currentBudgetDisplayText == null) return;
-        int budget = SatisfactionAndBudget.Instance != null ? SatisfactionAndBudget.Instance.GetCurrentBudget() : 0;
-        currentBudgetDisplayText.text = $"${budget:N0}";
+        if (currentBudgetDisplayText == null || currentMetrics == null) return;
+        currentBudgetDisplayText.text = $"${currentMetrics.endingBudget:N0}";
     }
     // end bottom curr status
     //IEnumerator AnimateSectionElement(SectionElement element, float numberValue, string labelValue)
