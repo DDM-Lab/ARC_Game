@@ -65,6 +65,8 @@ public class ServerLauncherUI : MonoBehaviour
     bool fetching = false;
     bool connecting = false;
     bool isOfflineMode = false; 
+    // Started from a study participant link (testMode + ?key=): the launcher stays hidden.
+    bool participantLink = false;
 
     // When Start Game is pressed in a scene that has no WebSocketManager yet
     // (e.g. the title screen of a build), we stash the chosen settings and
@@ -130,6 +132,15 @@ public class ServerLauncherUI : MonoBehaviour
             Debug.Log($"[Launcher] config.json unreadable; showLauncher stays {ShowLauncherPanel}.");
         }
 
+        // Study participant link: with testMode on, a ?key= on the link (a cohort key the router
+        // limits to one condition's config) starts that condition with no launcher on screen.
+        // The participant never sees or types a key. ?config= picks among several allowed configs.
+        if (RuntimeConfig.TestMode && !string.IsNullOrEmpty(UrlParam("key")))
+        {
+            StartCoroutine(StartFromParticipantLink());
+            yield break;
+        }
+
         if (!show)
         {
             // Reuse the exact same offline-start path the "Play Offline" button already
@@ -142,6 +153,29 @@ public class ServerLauncherUI : MonoBehaviour
         }
 
         ShowLauncher();
+    }
+
+    /// <summary>Fetches the configs the link's key allows, with the launcher hidden, and starts
+    /// the condition. Anything short of a clean start shows a contact-the-researcher message
+    /// instead: never the key screen, and never a silent offline game (a different condition).</summary>
+    IEnumerator StartFromParticipantLink()
+    {
+        participantLink = true;
+        BuildUI();
+        LoadPrefs();
+        root.SetActive(false);
+        keyField.text = UrlParam("key");
+        yield return StartCoroutine(FetchConfigs());
+        if (connecting) yield break;
+
+        Debug.LogError("[Launcher] Participant link could not start a condition: " + (statusText != null ? statusText.text : ""));
+        foreach (Transform child in statusText.transform.parent)
+            child.gameObject.SetActive(child == statusText.transform);
+        root.SetActive(true);
+        string uid = UrlParam("uid");
+        SetStatus("We couldn't start the game from your link. Please reload this page; if that doesn't help, "
+                  + "contact the researcher" + (string.IsNullOrEmpty(uid) ? "." : $" and give your participant ID: {uid}."),
+                  new Color(0.95f, 0.45f, 0.45f));
     }
 
     void ShowLauncher()
@@ -860,7 +894,10 @@ public class ServerLauncherUI : MonoBehaviour
 
             // Developer quick start: the link named a config and it exists, so start without
             // a click. A missing config leaves the launcher up with the list, never guesses.
-            if (DevQuickStart.Active && linkConfigFound)
+            // A participant link starts the config it names, or the key's only config.
+            bool participantStart = participantLink
+                && (linkConfigFound || (string.IsNullOrEmpty(desiredConfig) && fetchedConfigs.Count == 1));
+            if ((DevQuickStart.Active && linkConfigFound) || participantStart)
             {
                 fetching = false;
                 StartCoroutine(StartGame(false));

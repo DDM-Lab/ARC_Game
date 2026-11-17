@@ -142,6 +142,22 @@ class SavingAndReply(UploadTestCase):
         self.assertEqual(reply["file"], "p1_s1_checkpoint_day3_round2.csv")
         self.assertEqual(self.csv_files(self.checkpoint_dir), ["p1_s1_checkpoint_day3_round2.csv"])
 
+    def test_study_folder_keeps_its_uploads_apart(self):
+        llm = os.path.join(self.log_dir, "llm")
+        reply, _ = self.post(_payload(4), query="folder=llm&kind=final&attempt=1")
+        self.assertTrue(reply["ok"])
+        self.assertEqual(self.csv_files(llm), ["p1_s1_final.csv"])
+        self.post(_payload(4, kind="checkpoint", day=2), query="folder=llm")
+        self.assertEqual(self.csv_files(os.path.join(llm, "checkpoints")), ["p1_s1_checkpoint_day2.csv"])
+        self.assertEqual(self.csv_files(), [])
+        self.assertFalse(os.path.exists(self.checkpoint_dir))
+
+    def test_unknown_study_folder_is_refused(self):
+        for folder in ("../x", "other"):
+            _, _, status = self.post_raw(_body(_payload(4)), query="folder=" + folder)
+            self.assertEqual(status, 400)
+        self.assertEqual(os.listdir(self.root), [])
+
     def test_saved_upload_writes_meta_and_state_beside_the_csv(self):
         payload = _payload(4)
         payload["stateCheckpoint"] = json.dumps({"day": 8, "budget": 1234})

@@ -83,6 +83,12 @@ except ImportError:
 LOG_DIR = os.environ.get("ARC_LOG_DIR", "/home/ddmlab/project-containers/experiment-data/arc-game")
 CHECKPOINT_DIR = os.path.join(LOG_DIR, "checkpoints")
 
+# Optional ?folder=<name> on the upload URL (the game's config.json logServerUrl) keeps one study
+# arm's uploads apart from the rest: they go to LOG_DIR/<name>/ and LOG_DIR/<name>/checkpoints/.
+# Only these names are accepted, so a request can never pick an arbitrary path; an unknown name is
+# refused rather than silently mixed into the main folder.
+STUDY_FOLDERS = ("llm",)
+
 # Sanity cap so a bogus request can't make this script buffer an unbounded body in memory. Real
 # uploads are a few MB at most. NOTE: the web server's own limit (Apache LimitRequestBody, nginx
 # client_max_body_size, ...) is applied before this script runs and is not visible here.
@@ -184,6 +190,17 @@ def decode_body(raw):
     if decompressor.unused_data:
         return None, None, (400, "Unexpected data after the end of the gzip body")
     return data, True, None
+
+
+def study_dirs():
+    """(log directory, checkpoint directory) for this request's ?folder=, or None if the folder is
+    not one of STUDY_FOLDERS. No folder means the main LOG_DIR."""
+    folder = (urllib.parse.parse_qs(os.environ.get("QUERY_STRING", "")).get("folder") or [""])[0]
+    if not folder:
+        return LOG_DIR, CHECKPOINT_DIR
+    if folder not in STUDY_FOLDERS:
+        return None
+    return os.path.join(LOG_DIR, folder), os.path.join(LOG_DIR, folder, "checkpoints")
 
 
 def request_info():
@@ -953,7 +970,8 @@ def build_pending(directories=None):
     build_replay result, plus the names of the uploads whose build failed. If a background build
     for the same upload is running, this waits for it (build_lock) and then finds it up to date."""
     counts = {"built": 0, "up_to_date": 0, "failed": 0, "superseded": 0, "failed_files": []}
-    for directory in directories or (LOG_DIR, CHECKPOINT_DIR):
+    default = [LOG_DIR, CHECKPOINT_DIR] + [os.path.join(LOG_DIR, f, sub) for f in STUDY_FOLDERS for sub in ("", "checkpoints")]
+    for directory in directories or default:
         try:
             names = sorted(os.listdir(directory))
         except FileNotFoundError:
@@ -1051,6 +1069,12 @@ def main():
             send_response(*error)
             return
 
+        dirs = study_dirs()
+        if dirs is None:
+            send_response(400, "Unknown log folder")
+            return
+        log_dir, checkpoint_dir = dirs
+
         kind = "checkpoint" if payload.get("uploadKind") == "checkpoint" else "final"
         safe_name = sanitize(payload.get("playerName", "unknown"))
         safe_session = sanitize(payload.get("sessionId", "unknown"))
@@ -1063,7 +1087,7 @@ def main():
             if day < 1:
                 send_response(400, "A checkpoint upload needs checkpointDay >= 1")
                 return
-            directory = CHECKPOINT_DIR
+            directory = checkpoint_dir
             # Per-round checkpoints (newer clients send checkpointRound >= 1) get their own file set
             # per round, so every round's full state is kept; day checkpoints keep the day-only name.
             try:
@@ -1074,7 +1098,7 @@ def main():
             if rnd >= 1:
                 base += "_round{}".format(rnd)
         else:
-            directory = LOG_DIR
+            directory = log_dir
             base = "{}_{}_final".format(safe_name, safe_session)
 
         payload_sha256 = hashlib.sha256(data).hexdigest()
