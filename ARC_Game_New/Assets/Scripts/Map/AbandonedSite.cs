@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using System;
@@ -82,13 +83,41 @@ public class AbandonedSite : MonoBehaviour
         UpdateVisualState();
     }
 
-    // The map label showing this site's number (MapConfigApplier); shown only while the site is open.
+    // The site's number drawn inside the house icon; shown only while the site is open.
     GameObject numberLabel;
+    // The icon's border exactly as it renders on screen (sampled from the WebGL canvas: #00802D).
+    static readonly Color NumberColor = new Color32(0x00, 0x80, 0x2D, 0xFF);
 
-    public void SetNumberLabel(GameObject label)
+    /// <summary>Writes the site's number, centred on the site's icon (MapConfigApplier).</summary>
+    public void ShowNumber(TMP_FontAsset font)
     {
-        numberLabel = label;
-        if (numberLabel != null) numberLabel.SetActive(isAvailable);
+        if (numberLabel != null) Destroy(numberLabel);
+        numberLabel = new GameObject("SiteNumber");
+        numberLabel.transform.SetParent(transform, false);
+        numberLabel.transform.localPosition = Vector3.zero;
+
+        var tmp = numberLabel.AddComponent<TextMeshPro>();
+        if (font != null) tmp.font = font;
+        tmp.text = siteId.ToString();
+        tmp.color = NumberColor;
+        tmp.fontStyle = FontStyles.Bold;
+        tmp.alignment = TextAlignmentOptions.Center;
+        tmp.enableWordWrapping = false;
+        // TextMeshPro (world) sets about 0.1 units of line per point; 2.7 pt puts the digits at
+        // about 85% of the house body's height (0.22 units of the 0.715-unit icon).
+        tmp.rectTransform.sizeDelta = new Vector2(0.4f, 0.3f);
+        tmp.enableAutoSizing = false;
+        tmp.fontSize = 2.7f;
+        tmp.raycastTarget = false;
+
+        var r = tmp.GetComponent<MeshRenderer>();
+        if (siteRenderer == null) siteRenderer = GetComponent<SpriteRenderer>();
+        if (siteRenderer != null)
+        {
+            r.sortingLayerID = siteRenderer.sortingLayerID;
+            r.sortingOrder = siteRenderer.sortingOrder + 1;
+        }
+        numberLabel.SetActive(isAvailable);
     }
 
     public void SetAvailability(bool available)

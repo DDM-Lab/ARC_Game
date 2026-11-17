@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Tilemaps;
+using TMPro;
 
 public class MapConfigApplier : MonoBehaviour
 {
@@ -290,9 +291,10 @@ public class MapConfigApplier : MonoBehaviour
         if (site != null)
         {
             site.Initialize(index);
-            // The site's number over it on the map, so the player and the officers can name it the
-            // same way ("Abandoned Site 5"). Hidden while a building stands on the site.
-            site.SetNumberLabel(CreateLabel(go.transform, index.ToString()));
+            // The site's number inside its house icon, so the player and the officers can name it
+            // the same way ("Abandoned Site 5"); in the map labels' font.
+            var labelText = buildingLabelPrefab != null ? buildingLabelPrefab.GetComponentInChildren<TMP_Text>(true) : null;
+            site.ShowNumber(labelText != null ? labelText.font : null);
         }
     }
 
@@ -393,7 +395,7 @@ public class MapConfigApplier : MonoBehaviour
         // it always starts at 0 (see GameConfigLoader.GetInitialSatisfaction).
     }
 
-    GameObject CreateLabel(Transform buildingTransform, string text)
+    void CreateLabel(Transform buildingTransform, string text)
     {
         if (buildingLabelPrefab == null || labelContainer == null)
         {
@@ -401,7 +403,7 @@ public class MapConfigApplier : MonoBehaviour
                 Debug.LogWarning($"MapConfigApplier: Cannot create label '{text}' — " +
                     $"buildingLabelPrefab={(buildingLabelPrefab == null ? "NULL" : "ok")}, " +
                     $"labelContainer={(labelContainer == null ? "NULL" : "ok")}");
-            return null;
+            return;
         }
 
         GameObject label = Instantiate(buildingLabelPrefab, labelContainer);
@@ -413,7 +415,6 @@ public class MapConfigApplier : MonoBehaviour
             lbl.target = buildingTransform;
             lbl.SetText(text);
         }
-        return label;
     }
 
     Vector3 FootprintCentre(PlacedObjectData obj)
