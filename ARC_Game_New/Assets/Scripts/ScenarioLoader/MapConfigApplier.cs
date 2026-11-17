@@ -287,7 +287,13 @@ public class MapConfigApplier : MonoBehaviour
         go.name = $"AbandonedSite_{index}";
 
         var site = go.GetComponent<AbandonedSite>();
-        if (site != null) site.Initialize(index);
+        if (site != null)
+        {
+            site.Initialize(index);
+            // The site's number over it on the map, so the player and the officers can name it the
+            // same way ("Abandoned Site 5"). Hidden while a building stands on the site.
+            site.SetNumberLabel(CreateLabel(go.transform, index.ToString()));
+        }
     }
 
     void SpawnVehicle(Vector3 pos, int index, List<Vehicle> spawnedVehicles, int gridX, int gridY, MapConfig cfg)
@@ -387,7 +393,7 @@ public class MapConfigApplier : MonoBehaviour
         // it always starts at 0 (see GameConfigLoader.GetInitialSatisfaction).
     }
 
-    void CreateLabel(Transform buildingTransform, string text)
+    GameObject CreateLabel(Transform buildingTransform, string text)
     {
         if (buildingLabelPrefab == null || labelContainer == null)
         {
@@ -395,7 +401,7 @@ public class MapConfigApplier : MonoBehaviour
                 Debug.LogWarning($"MapConfigApplier: Cannot create label '{text}' — " +
                     $"buildingLabelPrefab={(buildingLabelPrefab == null ? "NULL" : "ok")}, " +
                     $"labelContainer={(labelContainer == null ? "NULL" : "ok")}");
-            return;
+            return null;
         }
 
         GameObject label = Instantiate(buildingLabelPrefab, labelContainer);
@@ -407,6 +413,7 @@ public class MapConfigApplier : MonoBehaviour
             lbl.target = buildingTransform;
             lbl.SetText(text);
         }
+        return label;
     }
 
     Vector3 FootprintCentre(PlacedObjectData obj)

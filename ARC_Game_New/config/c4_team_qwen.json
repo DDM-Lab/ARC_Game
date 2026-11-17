@@ -190,6 +190,10 @@
       "talkinghead_endpoint": "FoodMassCare",
       "subaction_space": [
         {
+          "category": "construction",
+          "building_types": ["Kitchen"]
+        },
+        {
           "category": "worker_assignment"
         },
         {

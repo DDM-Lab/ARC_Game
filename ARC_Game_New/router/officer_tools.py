@@ -16,7 +16,7 @@ from cora.tools import TOOLS
 _CORA_ACTION_TOOLS = {t["name"] for t in TOOLS}
 from router import plugin_api
 from cora import executor
-from cora.actions import staff_plan
+from cora.actions import site_label, staff_plan
 from cora.observation import officer_text, resolve_task_ref, task_group, task_tokens, vehicle_capacity
 
 from router.prompt_texts import prompt_text
@@ -134,7 +134,8 @@ class OfficerToolsMixin:
         if atype == "construction":
             c = action.get("construction") or {}
             btype = c.get("building_type") or "facility"
-            site = c.get("site_name") or prompt_text("phrases", "receipt_any_site")
+            site = site_label(c["site_id"]) if c.get("site_id") is not None \
+                else prompt_text("phrases", "receipt_any_site")
             s = prompt_text("phrases", "receipt_built", building=btype, site=site)
             return s + (prompt_text("phrases", "receipt_cost", cost=cost) if cost else "")
         if atype == "worker":
@@ -210,9 +211,7 @@ class OfficerToolsMixin:
             if t == "construction":
                 c = a.get("construction", {})
                 sid, bt = c.get("site_id"), c.get("building_type")
-                desc = a.get("description", "")
-                nm = desc.split(" at ", 1)[-1] if " at " in desc else str(sid)
-                sites.setdefault(sid, [nm, set()])[1].add(bt)
+                sites.setdefault(sid, [site_label(sid), set()])[1].add(bt)
             elif t == "worker":
                 w = a.get("worker", {})
                 wat, q = w.get("worker_action_type"), (w.get("quantity") or 0)
@@ -642,6 +641,11 @@ class OfficerToolsMixin:
                              {"action": action, "success": success, "error": err, "call": call_of(r),
                               **self._outcome_fields("ok" if success else "rejected")})
             desc = action.get("description", "(action)")
+            c = action.get("construction") or {}
+            if action.get("action_type") == "construction" and c.get("site_id") is not None:
+                # The game's description names the site by its internal id (AbandonedSite_11);
+                # the officer repeats what it reads here, so give it the map's name.
+                desc = f"Build {c.get('building_type')} at {site_label(c['site_id'])}"
             if success:
                 executed += 1
                 await self._fire_hooks(

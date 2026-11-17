@@ -22,6 +22,8 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 
+from cora.actions import site_label
+
 
 @dataclass(frozen=True)
 class ObsConfig:
@@ -800,7 +802,7 @@ def _officer_extra_lines(obs):
             f"{q} food on the road to {d}" for d, q in obs["foodInTransit"].items()))
     if obs.get("siteDistances"):
         L.append("open sites by map distance (closest first): " + "; ".join(
-            f"{sid}: " + " ".join(f"{n.replace('Community ', '')} {round(d)}" for n, d in sorted(ds, key=lambda x: x[1]))
+            f"{site_label(sid)}: " + " ".join(f"{n.replace('Community ', '')} {round(d)}" for n, d in sorted(ds, key=lambda x: x[1]))
             for sid, ds in obs["siteDistances"]))
     if obs.get("motelPerPersonPerDay"):
         d = obs["motelPerPersonPerDay"]

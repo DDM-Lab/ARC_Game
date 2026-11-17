@@ -81,10 +81,20 @@ public class AbandonedSite : MonoBehaviour
         isAvailable = true;
         UpdateVisualState();
     }
-    
+
+    // The map label showing this site's number (MapConfigApplier); shown only while the site is open.
+    GameObject numberLabel;
+
+    public void SetNumberLabel(GameObject label)
+    {
+        numberLabel = label;
+        if (numberLabel != null) numberLabel.SetActive(isAvailable);
+    }
+
     public void SetAvailability(bool available)
     {
         isAvailable = available;
+        if (numberLabel != null) numberLabel.SetActive(available);
         UpdateVisualState();
     }
     
@@ -115,6 +125,7 @@ public class AbandonedSite : MonoBehaviour
     public void ConvertToBuilding()
     {
         isAvailable = false;
+        if (numberLabel != null) numberLabel.SetActive(false);
 
         if (siteRenderer != null)
             siteRenderer.enabled = false;

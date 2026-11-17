@@ -260,7 +260,7 @@ class ProposalsMixin:
                             agent,
                             self._cl("propose_action_receipt",
                                      action_type=committed.get("action_type", "action"),
-                                     description=committed.get("description", "(action)")),
+                                     description=self._humanize_committed_action(committed)),
                             "agent_response", origin="router_action_receipt",
                         )
             detail = "\n".join(lines) if lines else self._tr("propose_no_results")

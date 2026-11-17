@@ -85,6 +85,13 @@ def assignment_action(building_name: str, quantity: int, worker_type: str | None
             "cost": 0, "assignment": {"building_name": building_name, "quantity": quantity}}
 
 
+def site_label(site_id) -> str:
+    """What a person calls an open site: the number shown over it on the map ("Abandoned Site 5").
+    The game's own name (AbandonedSite_5) stays in the action itself; this is for text people and
+    officers read."""
+    return f"Abandoned Site {site_id}"
+
+
 def _construction(gs):
     cost = int((gs.get("constructionState") or {}).get("buildingConstructionCost") or BUILDING_CONSTRUCTION_COST)
     for site in (gs.get("constructionState") or {}).get("availableSites", []):
