@@ -39,6 +39,18 @@ import zlib
 
 from oracle.rollout import DECISIONS
 
+# What the search maximises: satisfaction + EFF_WEIGHT * efficiency (both on the score's own scale).
+# 1.0 = the game's final score. Set with --eff-weight (or CORA_EFF_WEIGHT); the score reported for a
+# game is always the game's own, unweighted.
+import os as _os
+EFF_WEIGHT = float(_os.environ.get("CORA_EFF_WEIGHT", "1.0"))
+
+
+def objective(parts) -> float:
+    if EFF_WEIGHT == 1.0:
+        return parts["score"]
+    return parts["satisfaction"] + EFF_WEIGHT * parts["efficiency"]
+
 # The tuned rules policy's runners-up (bench.baselines.tune finalists, 2026-10-14).
 _VARIANTS = [
     {"kitchens": 5, "casework_sites": 1, "max_shelters": 4, "shelter_per_motel": 50, "shelters_first": 2,
@@ -163,7 +175,7 @@ class Sim:
             p["parts"] = parts
         if pending:
             self.samples.extend(pending)
-        return parts["score"]
+        return objective(parts)
 
     def evaluate(self, moves):
         """A fresh world: `moves` from the current decision, then rules to the end."""
@@ -426,11 +438,11 @@ def _leaf(sim, e, d, over, leaf, depth, value, gen, rr, roll, cache, seq):
         over = sim.play_calls(e, _thaw(gen(e, rr)))
         d += 1
     if over or d >= DECISIONS:
-        return score_components(e.game_state.get("rewardMetrics"))["score"]
+        return objective(score_components(e.game_state.get("rewardMetrics")))
     if leaf == "const":
         return 1.5
     if leaf == "partial":
-        return score_components(e.game_state.get("rewardMetrics"))["score"]
+        return objective(score_components(e.game_state.get("rewardMetrics")))
     key = (seq, sim.last_base) if sim.crn and not depth else None
     if key is None or key not in cache:
         v = value(e)
@@ -583,7 +595,7 @@ def greedy_move(sim, horizon=1, worlds=4):
                 if term or trunc:
                     break
                 turn = upkeep_calls(e)
-            tot += score_components(e.game_state.get("rewardMetrics"))["score"]
+            tot += objective(score_components(e.game_state.get("rewardMetrics")))
         cache[key] = tot / len(bases)
         return cache[key]
 
@@ -817,8 +829,13 @@ def main(argv):
     ap.add_argument("--dm-variant", default="final", help="oracle.dm_leaf value question")
     ap.add_argument("--alpha", type=float, default=0.5,
                     help="UCT progressive widening: a node visited n times holds ceil((n+1)**alpha) turns")
+    ap.add_argument("--eff-weight", type=float, default=None,
+                    help="maximise satisfaction + w * efficiency instead of the score (w = 1)")
     ap.add_argument("--tree-log", help="one JSON line per decision: the turn played and the tree's coverage")
     a = ap.parse_args(argv)
+    global EFF_WEIGHT
+    if a.eff_weight is not None:
+        EFF_WEIGHT = a.eff_weight
     value = None
     if a.leaf == "model":
         from bench.decision import Client
@@ -839,7 +856,7 @@ def main(argv):
            "search_seed": a.search_seed, "crn": a.crn, "reuse": a.reuse, "leaf": a.leaf,
            "leaf_depth": a.leaf_depth, "sims": a.sims, "c": a.c, "alpha": a.alpha, "dm_variant": a.dm_variant if a.leaf == "model" else None,
            "model_calls": getattr(value, "calls", None),
-           "model_seconds": round(getattr(value, "seconds", 0.0), 1), "surrogate_score": round(score, 4), "moves": moves,
+           "model_seconds": round(getattr(value, "seconds", 0.0), 1), "surrogate_score": round(score, 4), "eff_weight": EFF_WEIGHT, "moves": moves,
            "seconds": round(time.time() - t0, 1)}
     if a.plan:
         with open(a.plan, "w") as f:
