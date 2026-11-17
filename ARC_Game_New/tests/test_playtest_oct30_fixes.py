@@ -92,7 +92,7 @@ async def test_standing_order_leads_and_false_claim_bounced():
         closing = seen["closing"]
         assert "build" in seen["tools"]
         # B2: the orders come before the "no action tools" brief text.
-        assert closing.index("STANDING ORDERS") < closing.index("NO action tools")
+        assert closing.index("STANDING ORDERS") < closing.index("Apart from any standing orders above")
         assert seen["bounce"].startswith("NOT SENT")
         assert executed == ["build_Kitchen_1"]
         # Sent exactly once: after the order really ran, not before.

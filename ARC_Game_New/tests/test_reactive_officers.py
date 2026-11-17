@@ -323,6 +323,32 @@ async def test_unprompted_finish_note_not_posted():
     print("[7] UNPROMPTED finish note kept out of the chat ok")
 
 
+async def test_briefing_and_standing_order_both_happen():
+    """2026-11-16 playtest B: a round-start turn ended at its first message, so an officer that
+    briefed first never carried out a standing order whose condition held. Either order now gets
+    both: the briefing is sent and the order's action runs."""
+    brief = "Kitchens are short today: two food requests are open."
+    build = {"id": "b", "name": "build", "arguments": {"type": "kitchen", "site_id": 1}}
+    say = {"id": "s", "name": "send_message", "arguments": {"to": "Director", "message": brief}}
+    for first, second in ((say, build), (build, say)):
+        with tempfile.TemporaryDirectory() as td:
+            cfg, sess = make_session(td, reactive=True)
+            executed, responses = instrument(sess)
+            officer = food_officer(cfg)
+            sess._autonomy_rules[officer.subagent_name] = [
+                {"rule_id": "R1", "tool": "build", "args": {}, "context": "when kitchens are short"}]
+            calls = iter([first, second, {"id": "f", "name": "finish", "arguments": {}}])
+
+            def fake_run_tool_step(messages, tools, agent_cfg, tool_mode):
+                return {"content": "", "tool_calls": [next(calls)]}
+            routerkit.patch("run_tool_step", fake_run_tool_step)
+            routerkit.patch("_enumerate_actions", fake_enumerate)
+            await sess._run_continuous_concurrent(officer)
+            assert executed == ["build_Kitchen_1"], (first["name"], executed)
+            assert brief in responses, (first["name"], responses)
+    print("[8] BRIEFING and STANDING ORDER both carried out, in either order ok")
+
+
 async def main():
     await test_unprompted_brief_only()
     await test_spoken_to_may_act()
@@ -331,6 +357,7 @@ async def main():
     await test_telemetry_wired()
     await test_emergent_unchanged()
     await test_unprompted_finish_note_not_posted()
+    await test_briefing_and_standing_order_both_happen()
     print("\nALL REACTIVE-AUTONOMY TESTS PASSED ✓")
 
 

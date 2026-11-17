@@ -43,9 +43,14 @@ public class PathfindingTestController : MonoBehaviour
         Debug.Log($"Press {showRoadStatsKey} to show road statistics");
     }
 
+    // Editor-only. In a build these keys fired whenever a player typed P/F/C/R (chat boxes
+    // included), and P/F draw from the seeded global UnityEngine.Random stream, shifting every
+    // later flood, weather and task draw of that game.
     void Update()
     {
+#if UNITY_EDITOR
         HandleInput();
+#endif
     }
 
     void HandleInput()

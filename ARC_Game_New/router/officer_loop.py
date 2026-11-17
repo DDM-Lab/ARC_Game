@@ -463,6 +463,10 @@ class OfficerLoopMixin:
         if _plug:
             tools = tools + _plug
         tools = self._autonomy_tool_schema(tools, agent)
+        # A brief-only turn that carries standing orders is two jobs: the briefing and the
+        # orders. Ending it at the first message (below) let a briefing pre-empt an order whose
+        # condition held (2026-11-16 playtest B); it now ends there only once an action ran.
+        holds_orders = brief_only and bool(self._autonomy_rules.get(agent.subagent_name))
         if team_mode:
             # Option cards open in the officer's own tab and wait for the Director there, which
             # would stall every officer queued behind this one; on a team turn the officer acts
@@ -701,14 +705,16 @@ class OfficerLoopMixin:
                 # Brief-only turns are capped at ONE director-facing message: after
                 # the officer briefs, end the turn even if it didn't call finish, so
                 # it can't tack on a redundant "awaiting guidance" follow-up.
-                if brief_only and tc["name"] == "send_message" and not meta.get("refused"):
+                orders_open = holds_orders and executed_total == 0
+                if (brief_only and tc["name"] == "send_message" and not meta.get("refused")
+                        and not orders_open):
                     stop = True
                 # Any turn: a delivered Director message that closes the step ends the turn. The
                 # prompt asks officers to act first and message once, last; the model then spent
                 # a whole extra call on `finish` (29% of all calls in the 2026-10-30 playtest,
                 # ~4-6 s each on top of the reply).
                 if (tc["name"] == "send_message" and meta.get("spoke")
-                        and tc is tool_calls[-1]):
+                        and tc is tool_calls[-1] and not orders_open):
                     stop = True
             # LOOP-SHAPING HOOK: a plugin may end the turn early (custom stopping rule —
             # e.g. "stop once any action executed", a confidence gate, a step budget of its
