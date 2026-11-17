@@ -23,6 +23,33 @@ public static class RuntimeConfig
     /// <summary>Human-testing lockdown (config.json "testMode"). False until the file has loaded.</summary>
     public static bool TestMode => Config != null && Config.testMode;
 
+    /// <summary>
+    /// The rules of the human-study GUI build (tag v1.0.2-study-2026-10-12), the same switch as
+    /// the surrogate's CORA_STUDY_RULES (oracle.sim new_world(study_rules=True)). Three rules:
+    ///   * flood tiles spread in the raw HashSet order, not sorted (FloodSystem.InReplayOrder);
+    ///   * FindFacilityByName matches a facility by substring only, so "Shelter_1" can resolve to
+    ///     Shelter_11 (TaskSystem.FindFacilityByName);
+    ///   * the starting roster is charged to the budget at the start of EVERY game, including a
+    ///     gym reset_game (DailyReportData.RecordInitialWorkerImputedCost).
+    /// On from the environment variable CORA_STUDY_RULES=1 (headless; read synchronously, so it
+    /// holds from the first frame) or config.json "studyRules" (WebGL, which has no environment).
+    /// </summary>
+    public static bool StudyRules
+    {
+        get
+        {
+            if (EnvStudyRules) return true;
+            if (!Loaded && !warnedStudyRulesEarly)
+            {
+                warnedStudyRulesEarly = true;
+                Debug.LogWarning("[RuntimeConfig] StudyRules read before config.json loaded; config.json studyRules not applied yet.");
+            }
+            return Config != null && Config.studyRules;
+        }
+    }
+    static readonly bool EnvStudyRules = System.Environment.GetEnvironmentVariable("CORA_STUDY_RULES") == "1";
+    static bool warnedStudyRulesEarly;
+
     /// <summary>Upload endpoint from config.json, or null to keep the one saved in the scene.</summary>
     public static string LogServerUrl
     {
@@ -79,7 +106,7 @@ public static class RuntimeConfig
                 }
             }
             Loaded = true;
-            Debug.Log($"[RuntimeConfig] loaded: testMode={TestMode} logServerUrl={(LogServerUrl ?? "<scene>")}");
+            Debug.Log($"[RuntimeConfig] loaded: testMode={TestMode} studyRules={StudyRules} logServerUrl={(LogServerUrl ?? "<scene>")}");
             var cb = onLoaded; onLoaded = null;
             try { cb?.Invoke(); }
             catch (System.Exception e) { Debug.LogError($"[RuntimeConfig] a WhenLoaded callback threw: {e}"); }

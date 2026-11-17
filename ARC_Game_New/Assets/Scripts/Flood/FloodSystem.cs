@@ -80,20 +80,24 @@ public class FloodSystem : MonoBehaviour
     /// that draws or mutates while iterating must not depend on it.</summary>
     List<Vector3Int> RiverTilesInOrder()
     {
-        var ordered = new List<Vector3Int>(riverTiles);
-        ordered.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x)
-                             : a.y != b.y ? a.y.CompareTo(b.y)
-                             : a.z.CompareTo(b.z));
-        return ordered;
+        return InReplayOrder(new List<Vector3Int>(riverTiles));
     }
 
     List<Vector3Int> FloodTilesInOrder()
     {
-        var ordered = new List<Vector3Int>(currentFloodTiles);
-        ordered.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x)
-                             : a.y != b.y ? a.y.CompareTo(b.y)
-                             : a.z.CompareTo(b.z));
-        return ordered;
+        return InReplayOrder(new List<Vector3Int>(currentFloodTiles));
+    }
+
+    /// <summary>Sorts tiles by (x, y, z) so a seeded flood is reproducible. Under the study rules
+    /// (RuntimeConfig.StudyRules) the list keeps the HashSet's own enumeration order instead, as
+    /// the human-study build did, so the same seed floods the same tiles the participants saw.</summary>
+    static List<Vector3Int> InReplayOrder(List<Vector3Int> tiles)
+    {
+        if (!RuntimeConfig.StudyRules)
+            tiles.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x)
+                               : a.y != b.y ? a.y.CompareTo(b.y)
+                               : a.z.CompareTo(b.z));
+        return tiles;
     }
 
     public Snapshot CaptureState()
@@ -592,10 +596,7 @@ public class FloodSystem : MonoBehaviour
         // surviving order dependent on the set's internal layout, and the loop below indexes
         // into this list with Random.Range — so an identical candidate SET can still expand
         // DIFFERENT tiles. Sorting makes a seeded episode reproducible (ledger D24).
-        expansionCandidates = new List<Vector3Int>(new HashSet<Vector3Int>(expansionCandidates));
-        expansionCandidates.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x)
-                                         : a.y != b.y ? a.y.CompareTo(b.y)
-                                         : a.z.CompareTo(b.z));
+        expansionCandidates = InReplayOrder(new List<Vector3Int>(new HashSet<Vector3Int>(expansionCandidates)));
         Debug.Log($"Expansion candidates: {candidatesBeforeDedup} -> {expansionCandidates.Count} (after dedup)");
 
         // Expand flood to random candidates

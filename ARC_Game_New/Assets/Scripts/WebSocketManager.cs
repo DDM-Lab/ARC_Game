@@ -43,6 +43,10 @@ public class AppConfig
     /// arbitrary snapshot mid-session would undermine the study, so "fails safe" here matters
     /// more than defaulting to on the way most other config.json flags do.</summary>
     public bool enableSaveLoadButtons;
+    /// <summary>Play by the rules of the human-study build (tag v1.0.2-study-2026-10-12) so a
+    /// game is seed-for-seed comparable with the study's participants. See
+    /// <see cref="RuntimeConfig.StudyRules"/> for what changes. FALSE/absent: current rules.</summary>
+    public bool studyRules;
 }
 
 public class WebSocketManager : MonoBehaviour

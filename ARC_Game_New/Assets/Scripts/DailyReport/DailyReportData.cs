@@ -167,7 +167,10 @@ public class DailyReportData : MonoBehaviour
         FindSystemReferences();
         SubscribeToEvents();
         RecordDayStartMetrics();
-        RecordInitialWorkerImputedCost();
+        if (RuntimeConfig.StudyRules)
+            StartCoroutine(RecordInitialWorkerImputedCostOnceBudgetSet());
+        else
+            RecordInitialWorkerImputedCost();
         LogCostEfficiencyMinimums();
         SyncWithExistingTasks();
     }
@@ -214,6 +217,18 @@ public class DailyReportData : MonoBehaviour
     /// Runs once per game (not once per scene load): a snapshot restore overwrites
     /// cumulativeWorkerRequestCost with the real saved value afterward, so this can't double-count.
     /// </summary>
+    /// <summary>Study rules: charge the starting roster only after SatisfactionAndBudget has set the
+    /// initial budget from config. Its EnsureConfigApplied OVERWRITES currentBudget, so a charge
+    /// made before it is lost -- what a gym reset_game did, leaving every headless episode at the
+    /// full budget while each participant's game started $6,500 lower.</summary>
+    System.Collections.IEnumerator RecordInitialWorkerImputedCostOnceBudgetSet()
+    {
+        var budget = SatisfactionAndBudget.Instance;
+        while (budget != null && !budget.ConfigApplied)
+            yield return null;
+        RecordInitialWorkerImputedCost();
+    }
+
     void RecordInitialWorkerImputedCost()
     {
         if (initialWorkerCostImputed) return;
