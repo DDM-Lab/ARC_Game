@@ -236,16 +236,13 @@ public partial class AgentConversationUI : MonoBehaviour
     {
         SetupUI();
 
-        // The game is mouse-driven, but the EventSystem ships with keyboard navigation on and the
-        // Input Manager maps W/A/S/D + arrows to Move and Return/Enter/Space to Submit. Whenever a
-        // chat input was selected but not focused (after a send, or a click that had not activated
-        // it yet), the player's keystrokes became UI navigation: letters moved the selection onto a
-        // neighbouring button and the next space or Return clicked it -- the Workers panel opening
-        // by itself mid-sentence, the thread switching, the typed text going nowhere. No control in
-        // the game is designed for keyboard navigation, so turn it off. Typing into a FOCUSED field
-        // is unaffected: TMP_InputField reads keys in OnUpdateSelected, not through navigation.
-        if (UnityEngine.EventSystems.EventSystem.current != null)
-            UnityEngine.EventSystems.EventSystem.current.sendNavigationEvents = false;
+        // Keyboard navigation is OFF on MainScene's EventSystem (Send Navigation Events). With it
+        // on, the Input Manager maps W/A/S/D + arrows to Move and Return/Enter/Space to Submit, so
+        // whenever a chat input was selected but not focused, the player's keystrokes moved the
+        // selection onto a neighbouring button and the next space or Return clicked it -- the
+        // Workers panel opening by itself mid-sentence, the thread switching, the typed text going
+        // nowhere. Typing into a FOCUSED field is unaffected (TMP_InputField reads keys in
+        // OnUpdateSelected, not through navigation).
 
         if (expandedPanel != null)
         {
