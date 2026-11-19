@@ -24,9 +24,30 @@ public class BuildingUIOverlay : MonoBehaviour
     [Header("Debug")]
     public bool showDebugVisuals = false; // Show colored squares for debugging
     public Color debugColor = new Color(1, 0, 0, 0.3f); // Red semi-transparent
-    
+
+    [Header("Site ID Labels")]
+    [Tooltip("Label prefab for the \"Site N\" tag on each abandoned site — PrebuiltLabelPrefab, the " +
+             "same one used for community and motel labels. Leave empty to turn site labels off.")]
+    public GameObject siteLabelPrefab;
+
     // Dictionary to track building-to-UI mapping
     private Dictionary<Building, GameObject> buildingUIMap = new Dictionary<Building, GameObject>();
+
+    // One "Site N" label per abandoned site, so players and LLM agents can name a site by the ID the
+    // action API uses (site_id == AbandonedSite.GetId()). While a facility occupies the site its label
+    // is hidden and the facility's own name label reads "<name> (Site N)" instead (see
+    // FacilityLabelText). Keyed by the site's instance ID so destroyed sites can still be looked up.
+    private class SiteLabelEntry
+    {
+        public AbandonedSite site;
+        public PlacedBuildingLabel label;
+        public int shownId;
+    }
+    private readonly Dictionary<int, SiteLabelEntry> siteLabels = new Dictionary<int, SiteLabelEntry>();
+    private readonly HashSet<int> occupiedSiteIds = new HashSet<int>();
+    private readonly List<int> staleSiteLabels = new List<int>();
+    private RectTransform siteLabelContainer;
+    private bool warnedMissingSiteLabelPrefab = false;
 
     // Whether deconstruct buttons should currently be interactable — false while simulation is
     // running (see SetDeconstructButtonsInteractable, called from GlobalClock). Applied both to
@@ -63,7 +84,12 @@ public class BuildingUIOverlay : MonoBehaviour
         {
             Debug.LogError("BuildingUIOverlay: UI Container not assigned!");
         }
-        
+
+        // Label any sites registered before this overlay started. BuildingSystem.RegisterAbandonedSites
+        // also calls RegisterSiteLabels directly; sites that already have a label are skipped.
+        if (BuildingSystem.Instance != null)
+            RegisterSiteLabels(BuildingSystem.Instance.RegisteredSites);
+
         // Subscribe to building system events if available
         BuildingSystem buildingSystem = FindObjectOfType<BuildingSystem>();
         if (buildingSystem != null)
@@ -92,6 +118,9 @@ public class BuildingUIOverlay : MonoBehaviour
             
             // Subscribe to building status changes
             StartCoroutine(MonitorBuildingStatus(building));
+
+            // The facility label now names this site, so hide the site's own "Site N" label.
+            RefreshSiteLabels();
         }
     }
     
@@ -171,16 +200,8 @@ public class BuildingUIOverlay : MonoBehaviour
                 toastText.gameObject.SetActive(false);
             }
 
-            // Find the label text and set it to the facility's name
-            Transform labelText = uiOverlay.transform.Find("BuildingLabelText");
-            if (labelText != null)
-            {
-                TextMeshProUGUI labelTextComponent = labelText.GetComponent<TextMeshProUGUI>();
-                if (labelTextComponent != null)
-                {
-                    labelTextComponent.text = building.GetDisplayName();
-                }
-            }
+            // Set the label text to the facility's name and site, e.g. "Shelter Alpha (Site 1)"
+            UpdateBuildingLabelText(building, uiOverlay);
         }
         else
         {
@@ -320,6 +341,11 @@ public class BuildingUIOverlay : MonoBehaviour
             // swap-only edit left to offer (WorkerAssignmentTracker.IsLockedForRelease).
             if (buildingUIMap.ContainsKey(building))
                 UpdateWorkerButtonLockState(building, buildingUIMap[building]);
+
+            // Keep the name label current — a snapshot restore renames the building after
+            // OnBuildingCreated has already set the label.
+            if (buildingUIMap.ContainsKey(building))
+                UpdateBuildingLabelText(building, buildingUIMap[building]);
 
             previousStatus = currentStatus;
 
@@ -707,8 +733,11 @@ public class BuildingUIOverlay : MonoBehaviour
             Destroy(buildingUIMap[building]);
             buildingUIMap.Remove(building);
         }
+
+        // The site is free again — bring back its "Site N" label.
+        RefreshSiteLabels();
     }
-    
+
     void Update()
     {
         // Update all UI positions each frame to handle camera movement
@@ -719,6 +748,171 @@ public class BuildingUIOverlay : MonoBehaviour
                 UpdateUIPosition(kvp.Key, kvp.Value);
             }
         }
+
+        RefreshSiteLabels();
+    }
+
+    // ---- Site ID labels ---------------------------------------------------------------------
+
+    /// <summary>How a site is named on the map: "Site 3" for AbandonedSite.GetId() == 3.</summary>
+    public static string FormatSiteId(int siteId) => $"Site {siteId}";
+
+    /// <summary>Text of a facility's name label: its generated name plus its site, e.g. "Shelter Alpha (Site 1)".</summary>
+    public static string FacilityLabelText(Building building) =>
+        $"{building.GetDisplayName()} ({FormatSiteId(building.GetOriginalSiteId())})";
+
+    /// <summary>
+    /// Creates a "Site N" label for each site that does not have one yet. Called from
+    /// BuildingSystem.RegisterAbandonedSites, which covers both the scene's own sites and sites
+    /// spawned from an instructor map config.
+    /// </summary>
+    public void RegisterSiteLabels(IEnumerable<AbandonedSite> sites)
+    {
+        if (sites == null) return;
+
+        if (siteLabelPrefab == null)
+        {
+            if (!warnedMissingSiteLabelPrefab)
+            {
+                Debug.LogWarning("BuildingUIOverlay: siteLabelPrefab not assigned — site ID labels are off.");
+                warnedMissingSiteLabelPrefab = true;
+            }
+            return;
+        }
+
+        foreach (AbandonedSite site in sites)
+        {
+            if (site == null || siteLabels.ContainsKey(site.GetInstanceID())) continue;
+            CreateSiteLabel(site);
+        }
+
+        RefreshSiteLabels();
+    }
+
+    private void CreateSiteLabel(AbandonedSite site)
+    {
+        Transform container = GetSiteLabelContainer();
+        if (container == null) return;
+
+        int siteId = site.GetId();
+        GameObject labelObj = Instantiate(siteLabelPrefab, container);
+        labelObj.name = $"Label_{FormatSiteId(siteId)}";
+
+        PlacedBuildingLabel label = labelObj.GetComponent<PlacedBuildingLabel>();
+        if (label == null)
+            label = labelObj.AddComponent<PlacedBuildingLabel>();
+        label.target = site.transform;
+
+        // The label sits over the edge of the site sprite; it must not swallow clicks meant for the
+        // site (AbandonedSite ignores clicks while the pointer is over any UI raycast target).
+        foreach (Graphic graphic in labelObj.GetComponentsInChildren<Graphic>(true))
+            graphic.raycastTarget = false;
+
+        MatchFacilityLabelLayout(labelObj, label);
+        label.SetText(FormatSiteId(siteId));
+
+        siteLabels[site.GetInstanceID()] = new SiteLabelEntry { site = site, label = label, shownId = siteId };
+    }
+
+    // Site labels live in their own child of uiContainer — the container the community and motel
+    // labels use — filling it so they share the facility overlays' canvas-centred coordinates.
+    // Kept as the first child so facility overlays (and their buttons) draw on top.
+    private Transform GetSiteLabelContainer()
+    {
+        if (siteLabelContainer != null) return siteLabelContainer;
+        if (uiContainer == null) return null;
+
+        GameObject containerObj = new GameObject("SiteIdLabels", typeof(RectTransform));
+        containerObj.layer = uiContainer.gameObject.layer;
+
+        siteLabelContainer = (RectTransform)containerObj.transform;
+        siteLabelContainer.SetParent(uiContainer, false);
+        siteLabelContainer.anchorMin = Vector2.zero;
+        siteLabelContainer.anchorMax = Vector2.one;
+        siteLabelContainer.pivot = new Vector2(0.5f, 0.5f);
+        siteLabelContainer.offsetMin = Vector2.zero;
+        siteLabelContainer.offsetMax = Vector2.zero;
+        siteLabelContainer.SetAsFirstSibling();
+        return siteLabelContainer;
+    }
+
+    // Places the site label exactly where the facility's name label (BuildingLabelText in
+    // uiOverlayPrefab) will appear, at the same size, so building on a site swaps one label for
+    // the other in place. Falls back to the label prefab's own offset and style if not found.
+    private void MatchFacilityLabelLayout(GameObject labelObj, PlacedBuildingLabel label)
+    {
+        Transform facilityLabel = uiOverlayPrefab != null ? uiOverlayPrefab.transform.Find("BuildingLabelText") : null;
+        if (facilityLabel == null) return;
+
+        if (facilityLabel is RectTransform facilityRect)
+        {
+            label.uiOffset = uiOffset + facilityRect.anchoredPosition;
+            if (labelObj.transform is RectTransform labelRect)
+                labelRect.sizeDelta = facilityRect.sizeDelta;
+        }
+
+        TextMeshProUGUI facilityText = facilityLabel.GetComponent<TextMeshProUGUI>();
+        TextMeshProUGUI labelText = labelObj.GetComponentInChildren<TextMeshProUGUI>(true);
+        if (facilityText != null && labelText != null)
+            labelText.fontSize = facilityText.fontSize;
+    }
+
+    // Shows each site's label only while no facility stands on it, keeps the text in step with the
+    // site's ID, and drops labels whose site was destroyed (e.g. replaced by an instructor map).
+    private void RefreshSiteLabels()
+    {
+        if (siteLabels.Count == 0) return;
+
+        occupiedSiteIds.Clear();
+        foreach (Building building in buildingUIMap.Keys)
+        {
+            if (building != null)
+                occupiedSiteIds.Add(building.GetOriginalSiteId());
+        }
+
+        staleSiteLabels.Clear();
+        foreach (var kvp in siteLabels)
+        {
+            SiteLabelEntry entry = kvp.Value;
+            if (entry.site == null || entry.label == null)
+            {
+                staleSiteLabels.Add(kvp.Key);
+                continue;
+            }
+
+            int siteId = entry.site.GetId();
+            if (siteId != entry.shownId)
+            {
+                entry.shownId = siteId;
+                entry.label.SetText(FormatSiteId(siteId));
+                entry.label.name = $"Label_{FormatSiteId(siteId)}";
+            }
+
+            bool show = entry.site.gameObject.activeInHierarchy && !occupiedSiteIds.Contains(siteId);
+            if (entry.label.gameObject.activeSelf != show)
+                entry.label.gameObject.SetActive(show);
+        }
+
+        foreach (int key in staleSiteLabels)
+        {
+            PlacedBuildingLabel label = siteLabels[key].label;
+            if (label != null)
+                Destroy(label.gameObject);
+            siteLabels.Remove(key);
+        }
+    }
+
+    private void UpdateBuildingLabelText(Building building, GameObject uiOverlay)
+    {
+        if (building == null || uiOverlay == null) return;
+
+        Transform labelText = uiOverlay.transform.Find("BuildingLabelText");
+        TextMeshProUGUI labelTextComponent = labelText != null ? labelText.GetComponent<TextMeshProUGUI>() : null;
+        if (labelTextComponent == null) return;
+
+        string text = FacilityLabelText(building);
+        if (labelTextComponent.text != text)
+            labelTextComponent.text = text;
     }
     
     // Helper method to get UI overlay for a specific building

@@ -88,6 +88,11 @@ public class BuildingSystem : MonoBehaviour
         {
             site.OnSiteSelected += HandleSiteSelection;
         }
+
+        // "Site N" ID labels on the map (sites that already have one are skipped).
+        if (BuildingUIOverlay.Instance != null)
+            BuildingUIOverlay.Instance.RegisterSiteLabels(sites);
+
         Debug.Log($"Registered {sites.Count} abandoned sites with BuildingSystem");
     }
     
