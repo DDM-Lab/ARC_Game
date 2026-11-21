@@ -331,6 +331,12 @@ public class LogExportData
     // re-derivation. Empty when mapFromServer is false (the default scene layout was used,
     // which is static and shared across every session, identified by buildGuid instead).
     public string mapConfigJson;
+    // Which scenario package (config.json scenarioUrl) this session loaded: status none |
+    // loading | loaded | unreachable | invalid, and the SHA-256 of the file as downloaded.
+    public string scenarioStatus;
+    public string scenarioId;
+    public string scenarioHash;
+    public string scenarioUrl;
 
     // ── Authoritative runtime configuration ──
     // initial* above and mapConfigJson.parameters are what two DIFFERENT, independent sources
@@ -1217,6 +1223,10 @@ public class GameLogPanel : MonoBehaviour
         exportData.seedSource = EpisodeSeed.Source;
         exportData.mapFromServer = GameConfigLoader.Instance != null && GameConfigLoader.Instance.HasServerMapConfig();
         exportData.mapConfigHash = GameConfigLoader.MapHash;
+        exportData.scenarioStatus = Cora.Scenario.ScenarioLoader.Status;
+        exportData.scenarioId = Cora.Scenario.ScenarioLoader.Id;
+        exportData.scenarioHash = Cora.Scenario.ScenarioLoader.Hash;
+        exportData.scenarioUrl = Cora.Scenario.ScenarioLoader.Url;
         if (exportData.mapFromServer)
         {
             try { exportData.mapConfigJson = JsonUtility.ToJson(GameConfigLoader.Instance.GetMapConfig()); }

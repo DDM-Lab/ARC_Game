@@ -17,6 +17,9 @@ public class GameConfigLoader : MonoBehaviour
     [Tooltip("Seconds before giving up and using the default scene layout")]
     public float mapConfigTimeout = 5f;
 
+    [Header("Scenario Package")]
+    [Tooltip("Seconds before giving up on the scenarioUrl download (packages are several MB)")]
+    public int scenarioTimeout = 60;
 
 
     [Header("Settings")]
@@ -428,6 +431,7 @@ public class GameConfigLoader : MonoBehaviour
     {
         // Override mapConfigServerUrl from config.json if present
         bool strictMap = false;
+        string scenarioUrl = null;
         string configPath = Application.streamingAssetsPath + "/config.json";
         using (UnityWebRequest cfgReq = UnityWebRequest.Get(configPath))
         {
@@ -439,9 +443,14 @@ public class GameConfigLoader : MonoBehaviour
                 if (!string.IsNullOrEmpty(cfg?.mapConfigUrl))
                     mapConfigServerUrl = cfg.mapConfigUrl;
                 strictMap = cfg != null && cfg.strictMap;
+                scenarioUrl = cfg?.scenarioUrl;
             }
         }
         MapUrl = mapConfigServerUrl ?? "";
+
+        // The scenario package downloads alongside the map; nothing starts when none is configured.
+        if (!string.IsNullOrEmpty(scenarioUrl))
+            StartCoroutine(Cora.Scenario.ScenarioLoader.Load(scenarioUrl, scenarioTimeout, strictMap));
 
         if (string.IsNullOrEmpty(mapConfigServerUrl))
         {

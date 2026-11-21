@@ -10,6 +10,10 @@ public class AppConfig
 {
     public string wsUrl;
     public string mapConfigUrl;
+    /// <summary>Scenario package (real_flood_sim schema 2.x) to load, read by GameConfigLoader.
+    /// A value containing "://" is a full URL; anything else is a path inside StreamingAssets,
+    /// e.g. "Scenarios/cedar-rapids-2008.scenario.json". Empty/absent = no scenario.</summary>
+    public string scenarioUrl;
     public string logServerUrl;
     /// <summary>Post-game Qualtrics survey link, with {uid} standing in for the participant id
     /// (read by EndOfGamePanel). Overrides the link set in the scene, so it can be changed on the
@@ -233,6 +237,15 @@ public class WebSocketManager : MonoBehaviour
             return;
         }
 
+        // Same rule for a configured scenario package that could not be loaded.
+        if (Cora.Scenario.ScenarioLoader.Fatal)
+        {
+            connectionStatus = "Scenario error — refusing to start (strictMap)";
+            Debug.LogError("[WS] Not connecting: strictMap is set and the configured scenario could "
+                + $"not be loaded (status={Cora.Scenario.ScenarioLoader.Status}, url={Cora.Scenario.ScenarioLoader.Url}).");
+            return;
+        }
+
         try
         {
             connectionStatus = "Connecting...";
@@ -263,7 +276,13 @@ public class WebSocketManager : MonoBehaviour
                                + ",\"config\":\"" + EscapeJson(configName) + "\""
                                + ",\"map_url\":\"" + EscapeJson(GameConfigLoader.MapUrl ?? "") + "\""
                                + ",\"map_hash\":\"" + EscapeJson(GameConfigLoader.MapHash ?? "") + "\""
-                               + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\"}";
+                               + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\""
+                               // Scenario provenance, recorded the same way. Status may still read
+                               // "loading" here; the end-of-game log export has the final value.
+                               + ",\"scenario_url\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Url ?? "") + "\""
+                               + ",\"scenario_id\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Id ?? "") + "\""
+                               + ",\"scenario_hash\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Hash ?? "") + "\""
+                               + ",\"scenario_status\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Status ?? "") + "\"}";
                 SendRawMessage(hello);
                 Debug.Log($"[WS] hello sent (config={configName}, map={GameConfigLoader.MapStatus}"
                           + $"{(string.IsNullOrEmpty(GameConfigLoader.MapHash) ? "" : " " + GameConfigLoader.MapHash)})");

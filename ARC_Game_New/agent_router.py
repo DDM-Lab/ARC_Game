@@ -5365,6 +5365,12 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
     map_url = _clip(msg.get("map_url"))
     map_hash = _clip(msg.get("map_hash"), 32)
     map_status = _clip(msg.get("map_status"), 24)
+    # Scenario package provenance (real_flood_sim), reported the same way; the hash is a
+    # full SHA-256 (64 hex characters).
+    scenario_url = _clip(msg.get("scenario_url"))
+    scenario_id = _clip(msg.get("scenario_id"), 64)
+    scenario_hash = _clip(msg.get("scenario_hash"), 64)
+    scenario_status = _clip(msg.get("scenario_status"), 24)
     if not api_key or not service.key_known(api_key):
         await websocket.send_text(json.dumps({"type": "hello_error", "error": "invalid_api_key"}))
         await websocket.close(code=1008, reason="invalid api key")
@@ -5436,6 +5442,8 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         # silent fallback to the default layout (map_status != "loaded") is visible after the
         # fact. The router RECORDS these; it never serves or validates map content.
         "map": {"url": map_url, "hash": map_hash, "status": map_status},
+        "scenario": {"url": scenario_url, "id": scenario_id, "hash": scenario_hash,
+                     "status": scenario_status},
         # The weights that turn Unity's rewardMetrics into `score`. Every wing (live, RL,
         # benchmark) shares reward_scoring.compute_score_components, so scores ARE directly
         # comparable — but only under the SAME weights. Without this stamp, retuning a weight

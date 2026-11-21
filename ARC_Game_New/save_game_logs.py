@@ -674,6 +674,7 @@ def build_replay_sidecar(payload, verification=None):
     keys = [
         "seed", "seedSource", "rngState", "buildGuid",
         "mapFromServer", "mapConfigHash", "mapConfigJson", "authoritativeConfigJson",
+        "scenarioStatus", "scenarioId", "scenarioHash", "scenarioUrl",
         "initialSnapshotJson", "initialSnapshotHash", "roundCheckpoints",
         "initialBudget", "initialSatisfaction", "initialCommunityCount",
         "initialResidentsPerCommunity", "initialNumDays", "initialRoundsPerDay",

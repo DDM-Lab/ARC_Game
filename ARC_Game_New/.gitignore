@@ -153,3 +153,7 @@ plugins/*/
 # Plugin persist store (durable runtime state)
 data/
 rhea_pull_20260911/
+
+# Scenario packages from real_flood_sim are private data: keep them on this machine only
+/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/
+/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios.meta
