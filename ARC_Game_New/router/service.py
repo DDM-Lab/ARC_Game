@@ -233,7 +233,9 @@ class AgentService:
 
     def record_session(self, key_label: str, key_fp: str, session_id: str,
                        config_name: str, log_file: str,
-                       player_id: Optional[str] = None) -> None:
+                       player_id: Optional[str] = None,
+                       participant_id: Optional[str] = None,
+                       game_session_id: Optional[str] = None) -> None:
         """Append a one-line manifest entry to the user's session index so
         every game a user plays is catalogued (id, config, log file, time).
         player_id is the client's persistent localStorage UUID (may be None)."""
@@ -242,6 +244,8 @@ class AgentService:
             "label": key_label,
             "key_fingerprint": key_fp,
             "player_id": player_id,
+            "participant_id": participant_id,
+            "game_session_id": game_session_id,
             "config": config_name,
             "log_file": Path(log_file).name,
             "started_at": _now(),
@@ -252,6 +256,13 @@ class AgentService:
 
 
 service: Optional[AgentService] = None
+
+
+def _safe_id(v) -> Optional[str]:
+    """A client-supplied identifier reduced to a bounded safe charset; None when absent/blank."""
+    if not isinstance(v, str):
+        return None
+    return re.sub(r"[^A-Za-z0-9_-]", "", v)[:64] or None
 
 
 # JSON has no comment syntax, so `_comment` / `_note` keys are the near-universal convention
@@ -794,6 +805,40 @@ async def my_session_log(session_id: str, authorization: Optional[str] = Header(
                     headers={"Content-Disposition": f'attachment; filename="{log_name}"'})
 
 
+def _hello_ack_payload(session: Session, cfg, config_name: str, key_label: str, api_key: str,
+                       player_id: Optional[str], resumed: bool = False) -> dict:
+    return {
+        "type": "hello_ack",
+        "session_id": session.session_id,
+        "config": config_name,
+        "agents": [a.subagent_name for a in cfg.agents],
+        # Roster the client uses to label the (fixed 5) sidebar talking-head slots by
+        # the config's real officer names, keyed by talkinghead_endpoint. Without this
+        # the WebGL client has no local config and falls back to the enum slot names,
+        # so e.g. a "Logistics Officer" (endpoint=WorkforceService) renders under the
+        # "Workforce Service" tab and looks like it never landed.
+        "officers": [{"name": a.subagent_name, "endpoint": a.talkinghead_endpoint}
+                     for a in cfg.agents if a.talkinghead_endpoint],
+        "label": key_label,
+        # Capabilities of the presented key, so the CLIENT can gate its own controls.
+        # This is a convenience for the UI, NOT a security boundary: anything that must
+        # actually be enforced is enforced server-side on the request that does the work.
+        # Used today by `play_tester`, which reveals Load .cora and Flag Interaction —
+        # both are local-only actions (a file picker, a log line), so a client that lies
+        # about its caps gains nothing it could not already do by editing its own save.
+        "capabilities": sorted(service.caps_for(api_key)),
+        "player_id": player_id,
+        # Team chat (config `team_channel`): whether the client shows the Team tab, and the
+        # @handles it offers as suggestions (the same ones router.team_chat parses).
+        "team": session._team_members_payload(),
+        # The client pings only when the router says it answers (older routers ignore pings,
+        # and a client waiting for pongs from one would drop a healthy connection).
+        "heartbeat": True,
+        # True when this hello resumed an existing session (see _handshake).
+        "resumed": resumed,
+    }
+
+
 async def _handshake(websocket: WebSocket) -> Optional[Session]:
     """Accept a WebSocket, perform the hello handshake, return a Session.
 
@@ -846,6 +891,10 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
     # fetch anything. "" when an older client doesn't send it.
     def _clip(v, n=300):
         return v[:n] if isinstance(v, str) else ""
+    # Participant ID and the game's own session ID (the game-log file name is
+    # <participant>_<game session>_final.*). Same rules as player_id: untrusted, log values only.
+    participant_id = _safe_id(msg.get("participant_id"))
+    game_session_id = _safe_id(msg.get("game_session_id"))
     map_url = _clip(msg.get("map_url"))
     map_hash = _clip(msg.get("map_hash"), 32)
     map_status = _clip(msg.get("map_status"), 24)
@@ -889,8 +938,33 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         await websocket.close(code=1011, reason="config load failed")
         return None
 
-    session_id = str(uuid.uuid4())
     key_label = service.label_for(api_key) or "anon"
+
+    # Resume: a client that lost its connection reconnects with the session id it had. Hand
+    # it the SAME session (officer transcripts, round counter, log file) when the key label,
+    # player and config all match; otherwise fall through to a fresh session.
+    resume_id = msg.get("resume_session_id")
+    resume_refused = None
+    if isinstance(resume_id, str) and resume_id:
+        old = service.sessions.get(resume_id)
+        if old is None:
+            resume_refused = "unknown_or_expired"
+        elif getattr(old, "_ended", False) or getattr(old, "game_ended", False):
+            resume_refused = "ended"
+        elif (old.api_key_label != key_label or old.player_id != player_id
+              or getattr(old, "config_name", None) != config_name):
+            resume_refused = "mismatch"
+        else:
+            await old.reattach(websocket)
+            await websocket.send_text(json.dumps(
+                _hello_ack_payload(old, old.config, config_name, key_label, api_key,
+                                   player_id, resumed=True)))
+            await old.flush_outbox()
+            return old
+        print(f"[router] resume of {resume_id[:8]} refused ({resume_refused}); "
+              f"starting a fresh session")
+
+    session_id = str(uuid.uuid4())
     log_path = service.log_path_for(session_id, key_label)
     session = Session(
         config=cfg,
@@ -900,6 +974,8 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         websocket=websocket,
     )
     session.player_id = player_id
+    session.participant_id = participant_id
+    session.game_session_id = game_session_id
     session.config_name = config_name      # for the developer panel's session list
     session.started_at = _now()
     service.sessions[session_id] = session
@@ -908,11 +984,14 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
     # session_start header at the top of the session's own log.
     key_fp = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
     service.record_session(key_label, key_fp, session_id, config_name, log_path,
-                           player_id=player_id)
+                           player_id=player_id, participant_id=participant_id,
+                           game_session_id=game_session_id)
     session._emit("session_start", {
         "label": key_label,
         "key_fingerprint": key_fp,
         "player_id": player_id,
+        "participant_id": participant_id,
+        "game_session_id": game_session_id,
         "config": config_name,
         "agents": [a.subagent_name for a in cfg.agents],
         # Per-agent specs: which model and messaging rules each seat ran under. The name
@@ -943,33 +1022,14 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         # they just quietly mean something different. Raw rewardMetrics are preserved per
         # turn regardless, so a corpus can always be re-scored under new weights.
         "reward_weights": REWARD_WEIGHTS,
+        # Set when this session replaced one the client tried to resume (its id), so a
+        # participant split across two log files can be stitched back together.
+        "resumed_from": resume_id if resume_refused else None,
+        "resume_refused": resume_refused,
     })
 
-    await websocket.send_text(json.dumps({
-        "type": "hello_ack",
-        "session_id": session_id,
-        "config": config_name,
-        "agents": [a.subagent_name for a in cfg.agents],
-        # Roster the client uses to label the (fixed 5) sidebar talking-head slots by
-        # the config's real officer names, keyed by talkinghead_endpoint. Without this
-        # the WebGL client has no local config and falls back to the enum slot names,
-        # so e.g. a "Logistics Officer" (endpoint=WorkforceService) renders under the
-        # "Workforce Service" tab and looks like it never landed.
-        "officers": [{"name": a.subagent_name, "endpoint": a.talkinghead_endpoint}
-                     for a in cfg.agents if a.talkinghead_endpoint],
-        "label": key_label,
-        # Capabilities of the presented key, so the CLIENT can gate its own controls.
-        # This is a convenience for the UI, NOT a security boundary: anything that must
-        # actually be enforced is enforced server-side on the request that does the work.
-        # Used today by `play_tester`, which reveals Load .cora and Flag Interaction —
-        # both are local-only actions (a file picker, a log line), so a client that lies
-        # about its caps gains nothing it could not already do by editing its own save.
-        "capabilities": sorted(service.caps_for(api_key)),
-        "player_id": player_id,
-        # Team chat (config `team_channel`): whether the client shows the Team tab, and the
-        # @handles it offers as suggestions (the same ones router.team_chat parses).
-        "team": session._team_members_payload(),
-    }))
+    await websocket.send_text(json.dumps(
+        _hello_ack_payload(session, cfg, config_name, key_label, api_key, player_id)))
     print(f"[router] hello_ack -> {key_label} (session {session_id[:8]}, "
           f"config={config_name}, agents={len(cfg.agents)})")
     return session
@@ -1101,27 +1161,52 @@ async def dev_load_checkpoint(session_id: str, request: Request,
     return {"ok": result["accepted"], "load": result}
 
 
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
+# How long a dropped session waits for its client to come back (see Session.detach). 0 turns
+# resume off: a drop ends the session at once, as before.
+RESUME_GRACE_S = float(os.environ.get("CORA_RESUME_GRACE_S", "900"))
+
+
+async def _serve_session(websocket: WebSocket):
     session = await _handshake(websocket)
     if session is None:
         return
+    gen = session._ws_generation
     try:
-        await session.run()
-    finally:
+        close_info = await session.run(detach_on_disconnect=True)
+    except BaseException:
+        await session.end_session("router_error")
         service.sessions.pop(session.session_id, None)
+        raise
+    if session._ws_generation != gen:
+        return          # a resume took this session over on a newer socket
+    # 1000/1001 are deliberate closes (the page closed, reloaded or moved on to the survey):
+    # nobody is coming back, so end now. A lost network shows up as 1005/1006 here, and the
+    # client's own heartbeat close as 4001; those wait for a resume.
+    code = (close_info or {}).get("code")
+    if RESUME_GRACE_S <= 0 or session.game_ended or session._ended or code in (1000, 1001):
+        await session.end_session("game_over" if session.game_ended else
+                                  "closed_by_client" if code in (1000, 1001) else "disconnected")
+        service.sessions.pop(session.session_id, None)
+        return
+    session.detach(close_info)
+
+    async def _expire():
+        await asyncio.sleep(RESUME_GRACE_S)
+        if session._ws_generation == gen and session.is_detached:
+            await session.end_session("resume_window_expired")
+            service.sessions.pop(session.session_id, None)
+    asyncio.get_running_loop().create_task(_expire())
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await _serve_session(websocket)
 
 
 @app.websocket("/")
 async def websocket_root_endpoint(websocket: WebSocket):
     """Alias path for clients that connect at the root."""
-    session = await _handshake(websocket)
-    if session is None:
-        return
-    try:
-        await session.run()
-    finally:
-        service.sessions.pop(session.session_id, None)
+    await _serve_session(websocket)
 
 
 def main():

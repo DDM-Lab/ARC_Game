@@ -36,6 +36,10 @@ public class AppConfig
     /// checkpoint save/load hotkeys are off and the "Save JSON Checkpoint" button is hidden.
     /// FALSE/absent: the developer and LLM conveniences stay available. See RuntimeConfig.</summary>
     public bool testMode;
+    /// <summary>A link with no ?uid= gets a generated participant id ("9" + 5 random digits, so it
+    /// never looks like a Qualtrics-issued study id) instead of the manual name-entry panel.
+    /// FALSE/absent: the panel, as in the study build. See PlayerSession.</summary>
+    public bool autoParticipantId;
     /// <summary>Shows CoraSaveLoad's on-screen Save/Load buttons and enables its hotkeys
     /// (Ctrl/Cmd+S, Ctrl/Cmd+O, F9, F10). FALSE BY DEFAULT — including when config.json is
     /// missing, unreachable, or simply omits this key — so the buttons stay hidden unless a
@@ -90,6 +94,36 @@ public class WebSocketManager : MonoBehaviour
     private TaskDetailUI taskDetailUI;
     private int reconnectAttempts = 0;
     private bool isReconnecting = false;
+
+    // ── Connection resilience (browser/standalone play; headless gym keeps the old path) ──
+    // Playtest 2026-12-02: one player's network dropped 5 minutes in. The old client tried 3
+    // times over ~30 s, gave up without telling anyone, and that player had no officers for
+    // the remaining 95 minutes. Now: retry forever with a capped backoff, detect half-open
+    // sockets with a ping, resume the SAME router session (officers keep their memory), and
+    // show the player an "officers offline" notice while the link is down.
+    // (reconnectDelay / maxReconnectAttempts above are serialized in MainScene as 5 / 3 and
+    // now apply to headless mode only; these constants drive interactive play.)
+    const float RetryFirstDelay = 1f, RetryMaxDelay = 10f;
+    const float PingInterval = 10f, PongTimeout = 20f;
+    const float OfflineNoticeDelay = 3f, OnlineNoticeSeconds = 4f;
+    // Close code the client uses when it abandons a silent socket. Not 1000/1001: the router
+    // reads those as "the page closed" and ends the session instead of waiting for a resume.
+    const int HeartbeatCloseCode = 4001;
+    private int connGeneration = 0;          // bumps per socket; stale sockets' events are ignored
+    private bool routerHeartbeat = false;     // hello_ack said the router answers pings
+    private float lastRecvAt, lastPingAt;
+    private bool pingOutstanding = false;
+    private bool sessionEstablished = false;  // a hello_ack has arrived at least once this run
+    private string resumeSessionId = "";      // the session to ask the router to resume
+    private float offlineSince = -1f;         // realtime the link went down; -1 = online
+    private string offlineReason = "";
+    private int reconnectCount = 0;
+    private float onlineNoticeUntil = -1f;
+    private GameObject connectionBanner;
+    private TMPro.TextMeshProUGUI connectionBannerText;
+
+    /// <summary>True while a router session is established and the socket is up.</summary>
+    public bool OfficersOnline => sessionEstablished && offlineSince < 0f && IsConnected();
 
     void Awake()
     {
@@ -228,6 +262,12 @@ public class WebSocketManager : MonoBehaviour
 
     void Update()
     {
+        if (!headlessMode)
+        {
+            TickHeartbeat();
+            UpdateConnectionBanner();
+        }
+
         if (gameStartSentThisSession && !provenanceSentThisSession && isConnected
             && GameDataManager.Instance != null && GameDataManager.Instance.IsDataReady)
         {
@@ -275,13 +315,17 @@ public class WebSocketManager : MonoBehaviour
             connectionStatus = "Connecting...";
             Debug.Log($"Connecting to vLLM server at {serverUrl}...");
 
+            int gen = ++connGeneration;
             websocket = new WebSocket(serverUrl);
 
             // Event handler: Connection opened
             websocket.OnOpen += () =>
             {
+                if (gen != connGeneration) return;   // an abandoned socket
                 isConnected = true;
-                reconnectAttempts = 0;
+                if (headlessMode) reconnectAttempts = 0;   // interactive: reset on hello_ack
+                lastRecvAt = Time.realtimeSinceStartup;
+                pingOutstanding = false;
                 sessionId = "";
                 connectionStatus = "Authenticating...";
                 Debug.Log($"✅ Connected to router at {serverUrl}");
@@ -297,10 +341,15 @@ public class WebSocketManager : MonoBehaviour
                 string hello = "{\"type\":\"hello\""
                                + ",\"api_key\":\"" + EscapeJson(apiKey) + "\""
                                + ",\"player_id\":\"" + EscapeJson(GetOrCreatePlayerId()) + "\""
+                               + IdentityJson()
                                + ",\"config\":\"" + EscapeJson(configName) + "\""
                                + ",\"map_url\":\"" + EscapeJson(GameConfigLoader.MapUrl ?? "") + "\""
                                + ",\"map_hash\":\"" + EscapeJson(GameConfigLoader.MapHash ?? "") + "\""
-                               + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\"}";
+                               + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\""
+                               // After a drop: ask for the same session back (router/service.py).
+                               + (headlessMode || string.IsNullOrEmpty(resumeSessionId) ? ""
+                                  : ",\"resume_session_id\":\"" + EscapeJson(resumeSessionId) + "\"")
+                               + "}";
                 SendRawMessage(hello);
                 Debug.Log($"[WS] hello sent (config={configName}, map={GameConfigLoader.MapStatus}"
                           + $"{(string.IsNullOrEmpty(GameConfigLoader.MapHash) ? "" : " " + GameConfigLoader.MapHash)})");
@@ -309,6 +358,9 @@ public class WebSocketManager : MonoBehaviour
             // Event handler: Message received
             websocket.OnMessage += (bytes) =>
             {
+                if (gen != connGeneration) return;
+                lastRecvAt = Time.realtimeSinceStartup;
+                pingOutstanding = false;
                 string message = System.Text.Encoding.UTF8.GetString(bytes);
                 OnMessageReceived(message);
             };
@@ -316,6 +368,7 @@ public class WebSocketManager : MonoBehaviour
             // Event handler: Error occurred
             websocket.OnError += (errorMsg) =>
             {
+                if (gen != connGeneration) return;
                 isConnected = false;
                 connectionStatus = $"Error: {errorMsg}";
                 Debug.LogWarning($"⚠️ WebSocket error: {errorMsg}");
@@ -324,22 +377,19 @@ public class WebSocketManager : MonoBehaviour
             // Event handler: Connection closed
             websocket.OnClose += (closeCode) =>
             {
+                if (gen != connGeneration) return;
                 isConnected = false;
                 connectionStatus = "Disconnected";
                 Debug.Log($"WebSocket closed. Code: {closeCode}");
-
-                // Attempt reconnect
-                if (enableWebSocket && reconnectAttempts < maxReconnectAttempts && !isReconnecting)
-                {
-                    StartCoroutine(AttemptReconnect());
-                }
+                MarkOffline($"closed ({(int)closeCode})");
+                ScheduleReconnect();
             };
 
             // Connect asynchronously
             await websocket.Connect();
 
             // Start timeout check
-            StartCoroutine(CheckConnectionTimeout());
+            StartCoroutine(CheckConnectionTimeout(gen));
         }
         catch (Exception ex)
         {
@@ -347,19 +397,25 @@ public class WebSocketManager : MonoBehaviour
             connectionStatus = $"Failed to connect: {ex.Message}";
             Debug.LogWarning($"⚠️ Cannot connect to vLLM server: {ex.Message}");
             Debug.Log("Game will continue without LLM responses.");
+            if (!headlessMode)
+            {
+                MarkOffline("connect failed");
+                ScheduleReconnect();
+            }
         }
     }
 
     /// <summary>
     /// Check if connection times out
     /// </summary>
-    IEnumerator CheckConnectionTimeout()
+    IEnumerator CheckConnectionTimeout(int gen)
     {
         // REALTIME: every planning phase — and the whole of day 1 — runs at Time.timeScale 0,
         // where a scaled wait never advances and this timeout can never fire.
         yield return new WaitForSecondsRealtime(5f);
 
-        if (!isConnected && websocket != null && websocket.State == WebSocketState.Connecting)
+        if (gen == connGeneration && !isConnected && websocket != null
+            && websocket.State == WebSocketState.Connecting)
         {
             Debug.LogWarning("⚠️ Connection timeout. Server may be unavailable.");
             connectionStatus = "Connection Timeout";
@@ -375,8 +431,197 @@ public class WebSocketManager : MonoBehaviour
         }
     }
 
+    /// <summary>Queue the next connection attempt. Interactive play retries forever (1, 2, 4,
+    /// 8, then every 10 s) until a hello_ack resets the count; headless keeps its old cap.</summary>
+    void ScheduleReconnect()
+    {
+        if (!enableWebSocket || isReconnecting) return;
+        if (headlessMode)
+        {
+            if (reconnectAttempts < maxReconnectAttempts) StartCoroutine(AttemptReconnect());
+            return;
+        }
+        StartCoroutine(AttemptReconnectInteractive());
+    }
+
+    IEnumerator AttemptReconnectInteractive()
+    {
+        isReconnecting = true;
+        reconnectAttempts++;
+        float delay = Mathf.Min(RetryMaxDelay,
+                                RetryFirstDelay * Mathf.Pow(2f, Mathf.Min(reconnectAttempts - 1, 6)));
+        connectionStatus = $"Reconnecting in {delay:0}s (attempt {reconnectAttempts})";
+        Debug.Log($"[WS] reconnecting in {delay:0.#}s (attempt {reconnectAttempts})");
+        yield return new WaitForSecondsRealtime(delay);   // realtime: planning runs at timeScale 0
+        isReconnecting = false;
+        if (enableWebSocket && !IsConnected()) ConnectToServer();
+    }
+
+    /// <summary>A browser cannot see a half-open socket: if the network vanishes without a
+    /// close, the socket reports Open indefinitely. Ping every 10 s; if a ping goes 20 s with
+    /// nothing at all received since, abandon the socket and reconnect. Only when the router
+    /// advertised heartbeat support, so an older router is never dropped for not answering.
+    /// The check is "a ping is outstanding AND nothing arrived since it was sent", not raw
+    /// time since the last message, so a backgrounded tab (Update paused, no pings sent)
+    /// cannot trip it.</summary>
+    void TickHeartbeat()
+    {
+        if (!routerHeartbeat || websocket == null || websocket.State != WebSocketState.Open) return;
+        float now = Time.realtimeSinceStartup;
+        if (pingOutstanding)
+        {
+            if (lastRecvAt < lastPingAt && now - lastPingAt > PongTimeout) HeartbeatFailed();
+            return;
+        }
+        if (now - lastPingAt >= PingInterval)
+        {
+            lastPingAt = now;
+            pingOutstanding = true;
+            SendRawMessage("{\"type\":\"ping\",\"t\":"
+                           + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "}");
+        }
+    }
+
+    void HeartbeatFailed()
+    {
+        Debug.LogWarning($"[WS] no reply from the router for {PongTimeout:0}s; reconnecting");
+        WebSocket dead = websocket;
+        connGeneration++;              // its late close/message events are now ignored
+        isConnected = false;
+        pingOutstanding = false;
+        connectionStatus = "Connection lost";
+        MarkOffline("heartbeat timeout");
+        CloseQuietly(dead);            // not awaited: a half-open close can hang in CLOSING
+        ScheduleReconnect();
+    }
+
+    async void CloseQuietly(WebSocket ws)
+    {
+        try
+        {
+            if (ws == null || ws.State != WebSocketState.Open) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            await ws.Close((WebSocketCloseCode)HeartbeatCloseCode, "heartbeat timeout");
+#else
+            // The desktop backend only closes with 1000, which the router reads as "page
+            // closed" and would end the session; cancelling drops the socket without a frame.
+            ws.CancelConnection();
+            await System.Threading.Tasks.Task.CompletedTask;
+#endif
+        }
+        catch (Exception) { }
+    }
+
+    void MarkOffline(string reason)
+    {
+        if (headlessMode || !sessionEstablished || offlineSince >= 0f) return;
+        offlineSince = Time.realtimeSinceStartup;
+        offlineReason = reason;
+        onlineNoticeUntil = -1f;
+        Debug.LogWarning($"[WS] officers OFFLINE ({reason})");
+        GameLogPanel.Instance?.LogData("connection_lost", GameLogPanel.Json(
+            "reason", reason, "router_session_id", resumeSessionId));
+    }
+
+    /// <summary>Called from hello_ack. Logs the outage on both sides (the game log, and the
+    /// router session log via client_event) so a monitor can see drops and recoveries.</summary>
+    void MarkOnline(bool resumed)
+    {
+        if (offlineSince < 0f) return;
+        float offlineSeconds = Time.realtimeSinceStartup - offlineSince;
+        offlineSince = -1f;
+        reconnectCount++;
+        onlineNoticeUntil = Time.realtimeSinceStartup + OnlineNoticeSeconds;
+        Debug.Log($"[WS] officers back ONLINE after {offlineSeconds:0}s (resumed={resumed})");
+        string payload = GameLogPanel.Json(
+            "offline_seconds", (double)Math.Round(offlineSeconds, 1), "reason", offlineReason,
+            "resumed", resumed, "reconnect_count", reconnectCount,
+            "router_session_id", sessionId);
+        GameLogPanel.Instance?.LogData("connection_restored", payload);
+        SendRawMessage("{\"type\":\"client_event\",\"category\":\"connection\""
+                       + ",\"name\":\"connection_restored\",\"payload\":" + payload + "}");
+    }
+
+    void UpdateConnectionBanner()
+    {
+        float now = Time.realtimeSinceStartup;
+        string text = null;
+        bool offline = false;
+        if (enableWebSocket && sessionEstablished && offlineSince >= 0f
+            && now - offlineSince >= OfflineNoticeDelay)
+        {
+            offline = true;
+            text = "Officers offline — reconnecting… Your game continues. "
+                 + "Messages to officers can't be sent until the connection is back.";
+        }
+        else if (onlineNoticeUntil > now)
+        {
+            text = "Officers reconnected.";
+        }
+        if (text == null)
+        {
+            if (connectionBanner != null && connectionBanner.activeSelf) connectionBanner.SetActive(false);
+            return;
+        }
+        EnsureConnectionBanner();
+        if (connectionBanner == null) return;
+        if (!connectionBanner.activeSelf) connectionBanner.SetActive(true);
+        if (connectionBannerText.text != text) connectionBannerText.text = text;
+        var img = connectionBanner.GetComponent<UnityEngine.UI.Image>();
+        if (img != null)
+            img.color = offline ? new Color(0.62f, 0.16f, 0.12f, 0.95f) : new Color(0.13f, 0.42f, 0.22f, 0.95f);
+    }
+
+    /// <summary>A small strip pinned to the top of the screen, built in code so no scene edit
+    /// (MainScene is LFS, merge-hostile) is needed. Lives under this DontDestroyOnLoad object.</summary>
+    void EnsureConnectionBanner()
+    {
+        if (connectionBanner != null) return;
+        try
+        {
+            var canvasGo = new GameObject("ConnectionBannerCanvas");
+            canvasGo.transform.SetParent(transform, false);
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 32000;
+            var scaler = canvasGo.AddComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1600, 900);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            connectionBanner = new GameObject("ConnectionBanner");
+            connectionBanner.transform.SetParent(canvasGo.transform, false);
+            var rt = connectionBanner.AddComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -84f);   // below the top HUD (budget, day)
+            rt.sizeDelta = new Vector2(760f, 44f);
+            var img = connectionBanner.AddComponent<UnityEngine.UI.Image>();
+            img.raycastTarget = false;          // never blocks clicks on the game
+
+            var textGo = new GameObject("Text");
+            textGo.transform.SetParent(connectionBanner.transform, false);
+            var trt = textGo.AddComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
+            trt.offsetMin = new Vector2(14f, 4f); trt.offsetMax = new Vector2(-14f, -4f);
+            connectionBannerText = textGo.AddComponent<TMPro.TextMeshProUGUI>();
+            connectionBannerText.fontSize = 17f;
+            connectionBannerText.enableWordWrapping = true;
+            connectionBannerText.alignment = TMPro.TextAlignmentOptions.Center;
+            connectionBannerText.color = Color.white;
+            connectionBannerText.raycastTarget = false;
+            connectionBanner.SetActive(false);
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[WS] could not build the connection banner: {ex.Message}");
+            connectionBanner = null;
+        }
+    }
+
     /// <summary>
-    /// Auto-reconnect with exponential backoff
+    /// Auto-reconnect with exponential backoff (headless mode)
     /// </summary>
     IEnumerator AttemptReconnect()
     {
@@ -396,47 +641,6 @@ public class WebSocketManager : MonoBehaviour
 
         isReconnecting = false;
         ConnectToServer();
-    }
-
-    /// <summary>
-    /// Safe send - won't crash if disconnected
-    /// </summary>
-    public async void SendMessage(string message, int taskId)
-    {
-        if (!enableWebSocket)
-        {
-            Debug.Log("WebSocket disabled. Message not sent.");
-            return;
-        }
-
-        if (!isConnected || websocket == null || websocket.State != WebSocketState.Open)
-        {
-            Debug.LogWarning("⚠️ Cannot send message - not connected to vLLM server.");
-            Debug.Log($"Message would have been: '{message}'");
-            return; // Graceful failure - no crash!
-        }
-
-        try
-        {
-            // Create JSON payload with task context
-            var payload = new MessagePayload
-            {
-                type = "task_message",
-                task_id = taskId,
-                message = message,
-                timestamp = System.DateTime.UtcNow.ToString("o"),
-                task_context = GetTaskContext(taskId)
-            };
-
-            string json = JsonUtility.ToJson(payload);
-            await websocket.SendText(json);
-
-            Debug.Log($"📤 Sent to vLLM: {message}");
-        }
-        catch (Exception ex)
-        {
-            Debug.LogWarning($"⚠️ Failed to send message: {ex.Message}");
-        }
     }
 
     /// <summary>
@@ -469,6 +673,8 @@ public class WebSocketManager : MonoBehaviour
     {
         try
         {
+            // Heartbeat reply: liveness was already recorded in OnMessage; don't log every 10 s.
+            if (data.Length < 80 && data.Contains("\"pong\"")) return;
             Debug.Log($"📥 Received: {data}");
 
             // Check if this is a gym environment command
@@ -717,6 +923,7 @@ public class WebSocketManager : MonoBehaviour
     [System.Serializable] public class OfficerRosterEntry { public string name; public string endpoint; }
     [System.Serializable] private class HelloAckRoster { public OfficerRosterEntry[] officers; }
     [System.Serializable] private class HelloAckCaps { public string[] capabilities; }
+    [System.Serializable] private class HelloAckLink { public bool heartbeat; public bool resumed; }
     /// <summary>Team chat block of hello_ack (router config `team_channel`, router/team_chat.py).</summary>
     [System.Serializable] public class TeamMember { public string handle; public string name; public string endpoint; }
     [System.Serializable] public class TeamInfo { public bool enabled; public TeamMember[] members; }
@@ -794,8 +1001,36 @@ public class WebSocketManager : MonoBehaviour
         }
         catch (System.Exception ex) { Debug.LogWarning($"[WS] capabilities parse failed: {ex.Message}"); }
 
+        // Resilience fields (router/service.py _hello_ack_payload). Absent on older routers,
+        // which then get no pings and no resume.
+        bool resumed = false;
+        try
+        {
+            HelloAckLink link = JsonUtility.FromJson<HelloAckLink>(data);
+            routerHeartbeat = link != null && link.heartbeat;
+            resumed = link != null && link.resumed;
+        }
+        catch (System.Exception) { routerHeartbeat = false; }
+        lastPingAt = Time.realtimeSinceStartup;
+        pingOutstanding = false;
+        reconnectAttempts = 0;
+        if (sessionEstablished && !resumed)
+        {
+            // The router could not resume (restarted, window expired): this is a new session
+            // log, so send provenance again to keep that file self-describing.
+            provenanceSentThisSession = false;
+            Debug.LogWarning($"[WS] reconnected to a NEW router session (could not resume "
+                             + $"{resumeSessionId}); officers start without the earlier conversation");
+        }
+        sessionEstablished = true;
+        if (!headlessMode) resumeSessionId = sessionId;
+        MarkOnline(resumed);
+
         connectionStatus = "Connected";
-        Debug.Log($"[WS] hello_ack received (session={sessionId})");
+        Debug.Log($"[WS] hello_ack received (session={sessionId}, resumed={resumed})");
+        // The reverse link: the game log (and so the upload) names the router session it talked to.
+        GameLogPanel.Instance?.LogData("router_session", GameLogPanel.Json(
+            "router_session_id", sessionId, "config", configName));
 
         if (!gameStartSentThisSession)
         {
@@ -925,10 +1160,22 @@ public class WebSocketManager : MonoBehaviour
         return true;
     }
 
+    [Serializable] private class HelloErrorMsg { public string error; }
+
     private void HandleHelloError(string data)
     {
-        connectionStatus = "Auth failed";
+        string err = "";
+        try { err = JsonUtility.FromJson<HelloErrorMsg>(data)?.error ?? ""; } catch (Exception) { }
         Debug.LogWarning($"[WS] hello_error: {data}");
+        // The router not being ready, or failing to read a config file, can clear up on its
+        // own (a restart in progress): keep retrying. Anything else (bad key, unknown or
+        // disallowed config) will be refused again identically, so stop.
+        if (err == "service_not_ready" || err == "config_load_failed")
+        {
+            connectionStatus = "Router not ready — retrying";
+            return;
+        }
+        connectionStatus = "Auth failed";
         enableWebSocket = false; // suppress auto-reconnect on credential errors
     }
 
@@ -1387,9 +1634,22 @@ public class WebSocketManager : MonoBehaviour
             + ",\"param_source\":\"" + EscapeJson(GameConfigLoader.Instance != null ? GameConfigLoader.Instance.ConfigSource ?? "" : "") + "\""
             + ",\"parameters\":\"" + EscapeJson(GameDataManager.ParametersInEffectJson ?? "") + "\""
             + ",\"map_hash\":\"" + EscapeJson(GameConfigLoader.MapHash ?? "") + "\""
-            + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\"}";
+            + ",\"map_status\":\"" + EscapeJson(GameConfigLoader.MapStatus ?? "") + "\""
+            + IdentityJson() + "}";
         SendRawMessage(msg);
         Debug.Log("[WS] provenance sent");
+    }
+
+    /// <summary>The participant ID and the game's own session ID, the two parts of the game-log
+    /// file name (&lt;participant&gt;_&lt;session&gt;_final.*), so the router's session log can be
+    /// matched to the uploaded game log exactly. Sent in hello (blank if the participant has not
+    /// been identified yet) and again in provenance, which goes out after game_start, when the
+    /// participant is always known.</summary>
+    string IdentityJson()
+    {
+        string participant = PlayerSession.IsSessionActive ? PlayerSession.PlayerName ?? "" : "";
+        return ",\"participant_id\":\"" + EscapeJson(participant) + "\""
+             + ",\"game_session_id\":\"" + EscapeJson(PlayerSession.SessionId ?? "") + "\"";
     }
 
     /// <summary>
@@ -1737,7 +1997,7 @@ public class WebSocketManager : MonoBehaviour
 [System.Serializable]
 public class MessagePayload
 {
-    public string type; // "task_message" or "generate_task_content"
+    public string type; // "generate_task_content"
     public int task_id;
     public string message;
     public string timestamp;

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Dict, List, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -73,6 +74,13 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         self.round_num: int = 0
         self.day: int = 1
         self.segment: int = 0
+        # Disconnect/resume state (see "Disconnect / resume" below).
+        self.detached_at: Optional[float] = None
+        self.resume_count: int = 0
+        self._ws_generation: int = 0
+        self._outbox: List[dict] = []
+        self._ended: bool = False
+        self.game_ended: bool = False
         self._websocket: WebSocket = websocket
         self._pending_choice: Optional[asyncio.Future] = None
         self._pending_action: Optional[asyncio.Future] = None
@@ -141,6 +149,7 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # turn is running (its status goes to the Team tab), and officers inside a team turn
         # (their Director-bound output goes to the team instead).
         self._team_log: List[dict] = []
+        self._receipt_log: List[dict] = []          # every officer's "Action:" receipts
         self._team_injected: Dict[str, int] = {}
         self._team_lock = asyncio.Lock()
         self._team_status_owner: Optional[str] = None
@@ -337,30 +346,122 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
 
     # ── WebSocket Handler ────────────────────────────────────────
 
-    async def run(self):
+    async def run(self, *, detach_on_disconnect: bool = False):
         """Drive the per-session receive loop. Caller has already accepted
         the WebSocket and completed the hello handshake.
+
+        detach_on_disconnect=False (the original behaviour): when the socket goes away the
+        session ends here. True (the live /ws endpoint): the session is only DETACHED and the
+        caller decides whether a resume arrives in time (see router.service._serve_session).
+        The socket is captured locally: after a resume, self._websocket is the NEW socket, and
+        this loop must not start reading it alongside the new connection's own loop.
         """
+        ws = self._websocket
         print(f"[router][{self.api_key_label}] session {self.session_id[:8]} active.")
+        close_info = None
         try:
             while True:
-                raw_msg = await self._websocket.receive_text()
+                raw_msg = await ws.receive_text()
                 await self._handle_message(raw_msg)
         except Exception as e:
+            code = getattr(e, "code", None)
+            try:
+                code = int(code) if code is not None else None
+            except (TypeError, ValueError):
+                code = None
+            close_info = {"code": code, "detail": str(e)[:200]}
             print(f"[router][{self.api_key_label}] WebSocket error: {e}")
         finally:
+            if not detach_on_disconnect:
+                await self.end_session("disconnected")
+        return close_info
+
+    # ── Disconnect / resume ──────────────────────────────────────
+    # Playtest 2026-12-02: one player's connection died after 5 minutes (their network; the
+    # other sessions stayed up) and the client never got back, so their officers were gone
+    # for the remaining 95 minutes. The client now reconnects on its own and asks to RESUME
+    # this session by id, so the officers keep their transcripts, the round counter and the
+    # log file. Between the drop and the resume the session is "detached": nothing can reach
+    # the player, so chat lines are held (_outbox) and delivered on resume.
+
+    # Frames worth holding for a detached player: officer chat. Everything else is either
+    # transient (officer_status) or answered by a waiter with its own timeout
+    # (execute_action, proposals, get_game_state), and replaying those minutes later could
+    # act on a game state that no longer exists.
+    _RESUME_REPLAY_TYPES = frozenset({"agent_message"})
+    _OUTBOX_MAX = 200
+
+    @property
+    def is_detached(self) -> bool:
+        return getattr(self, "detached_at", None) is not None
+
+    def detach(self, close_info: Optional[dict] = None) -> None:
+        """The socket is gone but the session is kept for a possible resume."""
+        import time as _time
+        self.detached_at = _time.time()
+        self._emit("session_detached", {"label": self.api_key_label,
+                                        "rounds_played": self.round_num,
+                                        "close": close_info})
+        print(f"[router][{self.api_key_label}] session {self.session_id[:8]} DETACHED "
+              f"(close code {(close_info or {}).get('code')}); waiting for the client to resume.")
+
+    async def reattach(self, websocket: WebSocket) -> None:
+        """A resume hello for this session arrived on a new socket: switch to it."""
+        import time as _time
+        old = self._websocket
+        offline_s = (_time.time() - self.detached_at) if self.is_detached else 0.0
+        was_detached = self.is_detached
+        self._ws_generation = getattr(self, "_ws_generation", 0) + 1
+        self._websocket = websocket
+        self.detached_at = None
+        self.resume_count = getattr(self, "resume_count", 0) + 1
+        if old is not None and old is not websocket:
+            # The router may not have noticed the old socket die yet (half-open). Close it so
+            # its receive loop ends; the generation bump tells that loop's caller to stand down.
             try:
-                self._emit("session_end", {
-                    "label": self.api_key_label,
-                    "rounds_played": self.round_num,
-                })
+                await old.close(code=4000, reason="superseded by resume")
             except Exception:
                 pass
-            try:
-                await self._fire_hooks("on_session_end", {"rounds_played": self.round_num})
-            except Exception:
-                pass
-            print(f"[router][{self.api_key_label}] session {self.session_id[:8]} closed.")
+        self._emit("session_resumed", {"label": self.api_key_label,
+                                       "offline_seconds": round(offline_s, 1),
+                                       "was_detached": was_detached,
+                                       "resume_count": self.resume_count,
+                                       "held_messages": len(getattr(self, "_outbox", []))})
+        print(f"[router][{self.api_key_label}] session {self.session_id[:8]} RESUMED after "
+              f"{offline_s:.0f}s offline (resume #{self.resume_count}, "
+              f"{len(getattr(self, '_outbox', []))} held message(s)).")
+
+    async def flush_outbox(self) -> None:
+        pending, self._outbox = list(getattr(self, "_outbox", [])), []
+        for frame in pending:
+            await self._send(frame)
+
+    def _hold_for_resume(self, payload: dict) -> None:
+        if getattr(self, "_ended", False) or payload.get("type") not in self._RESUME_REPLAY_TYPES:
+            return
+        box = self.__dict__.setdefault("_outbox", [])
+        if len(box) < self._OUTBOX_MAX:
+            box.append(payload)
+
+    async def end_session(self, reason: str) -> None:
+        """Final teardown: session_end + on_session_end hooks. Idempotent."""
+        if getattr(self, "_ended", False):
+            return
+        self._ended = True
+        self._outbox = []
+        try:
+            self._emit("session_end", {
+                "label": self.api_key_label,
+                "rounds_played": self.round_num,
+                "reason": reason,
+            })
+        except Exception:
+            pass
+        try:
+            await self._fire_hooks("on_session_end", {"rounds_played": self.round_num})
+        except Exception:
+            pass
+        print(f"[router][{self.api_key_label}] session {self.session_id[:8]} closed ({reason}).")
 
     # ── Message Dispatch ─────────────────────────────────────────
 
@@ -390,9 +491,16 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
             if fut is not None and not fut.done():
                 fut.set_result(msg)
             return
+        if msg_type == "ping":
+            # Client heartbeat (WebSocketManager): a browser cannot see a half-open socket on
+            # its own, so it pings and treats silence as a dead link. Not logged: it is
+            # transport, not play.
+            await self._send({"type": "pong", "t": msg.get("t")})
+            return
         print(f"[router] Received message type: {msg_type}")
 
         if msg_type == "game_end":
+            self.game_ended = True
             self._emit_round_state(msg.get("game_state") or {}, phase="game_end")
         elif msg_type == "provenance":
             self._handle_provenance(msg)
@@ -566,7 +674,19 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
             "parameters": params,
             "map_hash": msg.get("map_hash"),
             "map_status": msg.get("map_status"),
+            # <participant>_<game session> names the uploaded game log this session belongs to.
+            "participant_id": self._client_id(msg.get("participant_id"), "participant_id"),
+            "game_session_id": self._client_id(msg.get("game_session_id"), "game_session_id"),
         })
+
+    def _client_id(self, v, attr: str):
+        """A client-reported identifier (untrusted: bounded safe charset, a log value only). A
+        non-blank value also fills the session attribute, for a session whose hello came before
+        the participant was identified."""
+        v = re.sub(r"[^A-Za-z0-9_-]", "", v)[:64] if isinstance(v, str) else ""
+        if v:
+            setattr(self, attr, v)
+        return v or getattr(self, attr, None)
 
     def _handle_round_end(self, msg: dict):
         print(f"[router] Round {self.round_num} ended.")
@@ -623,6 +743,7 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         self._continuous_transcripts.clear()
         self._msg_injected_count.clear()
         self._team_log.clear()
+        self._receipt_log.clear()
         self._team_injected.clear()
         # World state is per-GAME too. Leaving them behind let a
         # director_message arriving between game_start and the first begin_round pass the
@@ -657,6 +778,9 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         ws = self._websocket
         if ws is None:
             return
+        if self.is_detached:
+            self._hold_for_resume(payload)
+            return
         # A user closing/reloading the tab mid-round drops the socket while a
         # background begin_round task is still emitting frames. Sending on a
         # closed socket makes Starlette raise RuntimeError ("websocket.send
@@ -665,13 +789,15 @@ class Session(UnityIOMixin, OfficerLoopMixin, OfficerToolsMixin, ProposalsMixin,
         # swallow the close-race so a mid-round disconnect can't crash the task.
         if (ws.client_state != WebSocketState.CONNECTED
                 or ws.application_state != WebSocketState.CONNECTED):
+            self._hold_for_resume(payload)
             return
         try:
             await ws.send_text(json.dumps(payload))
         except (WebSocketDisconnect, RuntimeError) as e:
-            # Socket closed between the state check and the send — benign for
-            # the demo (client disconnected); drop the frame instead of raising.
-            print(f"[router][{self.api_key_label}] dropped send (socket closed): {e}")
+            # Socket closed between the state check and the send. Keep officer chat for a
+            # resume (see _hold_for_resume); drop everything else.
+            self._hold_for_resume(payload)
+            print(f"[router][{self.api_key_label}] send failed (socket closed): {e}")
 
     # ── Helpers ──────────────────────────────────────────────────
 
