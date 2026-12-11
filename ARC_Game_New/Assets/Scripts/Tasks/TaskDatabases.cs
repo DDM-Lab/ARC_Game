@@ -147,14 +147,19 @@ public class TaskDatabase : ScriptableObject
         PrebuiltBuilding[] prebuilts = FindObjectsOfType<PrebuiltBuilding>();
         foreach (PrebuiltBuilding prebuilt in prebuilts)
         {
-            if (prebuilt.GetBuildingType() == taskData.targetFacilityType)
+            if (prebuilt.GetBuildingType() == taskData.targetFacilityType && RaisesTasks(prebuilt))
             {
                 return prebuilt;
             }
         }
-        
+
         return null;
     }
+
+    /// <summary>On a scenario map (Phase 5), only communities with flooded tiles raise tasks.
+    /// Everything else, and everything on today's map, does as before.</summary>
+    static bool RaisesTasks(PrebuiltBuilding prebuilt) =>
+        ScenarioClock.Instance == null || ScenarioClock.Instance.RaisesTasks(prebuilt);
 
     /// <summary>
     /// NEW: Find ALL suitable facilities for task (instead of just first one)
@@ -182,11 +187,11 @@ public class TaskDatabase : ScriptableObject
             }
         }
         
-        // Check PrebuiltBuildings 
+        // Check PrebuiltBuildings
         PrebuiltBuilding[] prebuilts = FindObjectsOfType<PrebuiltBuilding>();
         foreach (PrebuiltBuilding prebuilt in prebuilts)
         {
-            if (prebuilt.GetBuildingType() == taskData.targetFacilityType)
+            if (prebuilt.GetBuildingType() == taskData.targetFacilityType && RaisesTasks(prebuilt))
             {
                 suitableFacilities.Add(prebuilt);
             }
@@ -449,7 +454,13 @@ public class TaskDatabase : ScriptableObject
         // Count flood tiles near this specific facility
         Vector3 facilityWorldPos = facility.transform.position;
         int floodCount = 0;
-        
+
+        // Scenario maps (Phase 5): a placed object counts the flooded cells of its footprint (a
+        // community's whole area), not a square around its icon. Null on today's map.
+        var scenarioObject = ScenarioClock.Instance != null ? facility.GetComponent<ScenarioFacility>() : null;
+        if (scenarioObject != null)
+            floodCount = ScenarioClock.Instance.FootprintFloodCount(scenarioObject);
+        else
         for (int x = -trigger.detectionRadius; x <= trigger.detectionRadius; x++)
         {
             for (int y = -trigger.detectionRadius; y <= trigger.detectionRadius; y++)

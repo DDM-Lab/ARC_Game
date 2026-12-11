@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.Tilemaps;
 using System.Collections;
+using Cora.Scenario;
 
 public class BridgeTilemapVisualizer : MonoBehaviour
 {
@@ -23,13 +24,22 @@ public class BridgeTilemapVisualizer : MonoBehaviour
             Debug.Log("[BridgeTilemapVisualizer] Waiting for MapConfigApplier...");
             float timeout = 10f;
             float elapsed = 0f;
-            while (!applier.hasApplied && elapsed < timeout)
+            // A scenario package may take longer than the timeout to download; the applier waits
+            // for it, so wait for the applier. With no scenario the status is never "loading".
+            while (!applier.hasApplied &&
+                   (elapsed < timeout || ScenarioLoader.Status == ScenarioLoader.StatusLoading))
             {
                 elapsed += Time.deltaTime;
                 yield return null;
             }
             if (!applier.hasApplied)
                 Debug.LogWarning("[BridgeTilemapVisualizer] MapConfigApplier timed out — proceeding anyway.");
+
+            if (applier.ScenarioLayers != null)
+            {
+                PlaceScenarioBridges(applier);
+                yield break;
+            }
         }
         else
         {
@@ -37,6 +47,42 @@ public class BridgeTilemapVisualizer : MonoBehaviour
         }
 
         PlaceBridgeTiles();
+    }
+
+    /// <summary>A scenario map's bridges come from the package: the road bridges on water tiles
+    /// (ScenarioMapLayers). Rail bridges carry no vehicles and aren't drawn. Roads marked on
+    /// water without a road bridge were left out of the road layer, so no bridge is guessed there.</summary>
+    void PlaceScenarioBridges(MapConfigApplier applier)
+    {
+        if (roadTilemap == null || bridgeTilemap == null || bridgeTile == null)
+        {
+            Debug.LogWarning($"[BridgeTilemapVisualizer] Missing reference — road:{roadTilemap} bridge:{bridgeTilemap} bridgeTile:{bridgeTile}");
+            return;
+        }
+
+        bridgeTilemap.ClearAllTiles();
+        var layers = applier.ScenarioLayers;
+        foreach (Vector2Int c in layers.BridgesOverWater)
+        {
+            Vector3Int pos = bridgeTilemap.WorldToCell(applier.GridToWorld(c.x, c.y));
+            PlaceBridge(pos);
+        }
+
+        Debug.Log($"[BridgeTilemapVisualizer] Scenario: placed {layers.BridgesOverWater.Count} road bridges " +
+                  $"from the package; {layers.DroppedWaterRoads} road tiles on water without a bridge were left out.");
+    }
+
+    void PlaceBridge(Vector3Int pos)
+    {
+        bool hasVertical = roadTilemap.GetTile(pos + Vector3Int.up) != null
+                        || roadTilemap.GetTile(pos + Vector3Int.down) != null;
+
+        bridgeTilemap.SetTile(pos, bridgeTile);
+
+        if (hasVertical)
+            bridgeTilemap.SetTransformMatrix(pos, Matrix4x4.identity);
+        else
+            bridgeTilemap.SetTransformMatrix(pos, Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0f, 0f, 90f), Vector3.one));
     }
 
     void PlaceBridgeTiles()

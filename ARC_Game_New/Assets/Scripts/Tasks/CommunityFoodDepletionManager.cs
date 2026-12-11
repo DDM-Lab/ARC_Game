@@ -126,6 +126,9 @@ public class CommunityFoodDepletionManager : MonoBehaviour
         foreach (PrebuiltBuilding community in FindObjectsOfType<PrebuiltBuilding>()
             .Where(p => p.GetPrebuiltType() == PrebuiltBuildingType.Community))
         {
+            // Scenario maps (Phase 5): only communities with flooded tiles raise tasks, food
+            // requests included. ScenarioClock is null on today's map, so no roll changes there.
+            if (ScenarioClock.Instance != null && !ScenarioClock.Instance.RaisesTasks(community)) continue;
             TryDeplete(community);
             TopUpShortfall(community);
         }

@@ -384,8 +384,50 @@ public class FloodSystem : MonoBehaviour
             Debug.Log($"Time segment changed to {timeSegment}, updating flood");
     }
 
+    /// <summary>Set on a scenario map with the scheduled flood (Phase 5): the package sets the
+    /// flood each round through <see cref="SetScheduledFlood"/>, and the random update below is
+    /// off, so it draws no random numbers. False on today's map.</summary>
+    public bool ScheduledByScenario { get; private set; }
+
+    /// <summary>
+    /// Replaces the flood with a scenario round's flooded cells (permanent water is not flood).
+    /// Nothing is drawn here: ScenarioFloodView draws the depth. The set answers IsFloodedAt and
+    /// the counts, and the same change events and log entry as <see cref="UpdateFlood"/> fire.
+    /// The first call also clears what Start drew for the scene's own river.
+    /// </summary>
+    public void SetScheduledFlood(ICollection<Vector3Int> cells, string label)
+    {
+        if (!ScheduledByScenario)
+        {
+            ScheduledByScenario = true;
+            if (floodTilemap != null) floodTilemap.ClearAllTiles();
+            currentFloodTiles.Clear();
+        }
+        int before = currentFloodTiles.Count;
+        var next = new HashSet<Vector3Int>(cells);
+        var removed = currentFloodTiles.Where(t => !next.Contains(t)).ToList();
+        var added = next.Where(t => !currentFloodTiles.Contains(t)).ToList();
+        foreach (var t in removed) { currentFloodTiles.Remove(t); OnFloodTileRemoved?.Invoke(t); }
+        foreach (var t in added) { currentFloodTiles.Add(t); OnFloodTileAdded?.Invoke(t); }
+
+        int change = currentFloodTiles.Count - before;
+        GameLogPanel.Instance?.LogSystemEvent("FloodChanged",
+            new JsonObj().Add("map", "scenario"),
+            new JsonObj().Add("before", before).Add("after", currentFloodTiles.Count).Add("change", change)
+                         .Add("round", label)
+                         .AddRaw("addedTiles", JsonArray.Of(added.Select(t => new JsonObj().Add("x", t.x).Add("y", t.y))))
+                         .AddRaw("removedTiles", JsonArray.Of(removed.Select(t => new JsonObj().Add("x", t.x).Add("y", t.y)))));
+        if (change > 0) OnFloodExpanded?.Invoke(change);
+        else if (change < 0) OnFloodShrank?.Invoke(-change);
+        if (change != 0) OnFloodChanged?.Invoke(change);
+        previousFloodCount = before;
+        floodChangeThisRound = change;
+        OnFloodSizeChanged?.Invoke(currentFloodTiles.Count);
+    }
+
     void UpdateFlood()
     {
+        if (ScheduledByScenario) return;   // the scenario package sets the flood (SetScheduledFlood)
         Debug.Log("=== FLOOD UPDATE STARTED ===");
         int floodCountBefore = currentFloodTiles.Count;
         // Copy, not reference — currentFloodTiles is mutated in place below, so this is the
@@ -849,9 +891,14 @@ public class FloodSystem : MonoBehaviour
     {
         if (worldPath == null || worldPath.Count == 0) return true;
 
+        var scenario = ScenarioClock.Instance;   // null on today's map
         foreach (Vector3 worldPos in worldPath)
         {
-            if (IsFloodedAt(worldPos))
+            bool blocked = IsFloodedAt(worldPos);
+            // Scenario maps (Phase 5): closed roads and bridges block too, and in procedural mode
+            // open road bridges and keepOpen crossings pass the flood.
+            if (scenario != null) blocked = scenario.BlocksRoad(floodTilemap.WorldToCell(worldPos), blocked);
+            if (blocked)
             {
                 if (floodParameters.enableDebugLogs)
                     Debug.Log($"Flood detected on path at position: {worldPos}");

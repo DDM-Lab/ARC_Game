@@ -667,13 +667,19 @@ public class GameLogPanel : MonoBehaviour
         if (!DataCollectionEnabled) return -1;
         LedgerEntry entry = NewLedgerEntry(source, type, target, parameters);
         ledger.Add(entry);
-        if (captureState)
+        // Scenario maps (Phase 5): a capture serializes the whole state, and a scenario map holds
+        // hundreds of objects, so each capture costs tens of milliseconds and a round logs many
+        // entries (a Day 4 round of Cedar Rapids took over 10 s). There, only the round keyframes
+        // (CaptureCheckpoint) capture; each one's delta covers every change since the last
+        // capture, so the chain stays whole, at round granularity. Unchanged on today's map.
+        if (captureState && ScenarioClock.Instance == null)
         {
             RecordDelta(entry);
         }
         else
         {
             entry.captured = false;
+            if (captureState) entry.captureError = "scenario map: captured at the next round keyframe";
         }
         return entry.seq;
     }

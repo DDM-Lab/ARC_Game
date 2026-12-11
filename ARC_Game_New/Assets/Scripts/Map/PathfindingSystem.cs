@@ -453,7 +453,10 @@ public class PathfindingSystem : MonoBehaviour
             {
                 Vector3 worldPos = roadManager.CellToWorld(neighborPos);
                 bool isFlooded = FloodSystem.Instance != null && FloodSystem.Instance.IsFloodedAt(worldPos);
-                
+                // Scenario maps (Phase 5): closed roads and bridges block too, and in procedural
+                // mode open road bridges and keepOpen crossings pass the flood. Null on today's map.
+                if (ScenarioClock.Instance != null) isFlooded = ScenarioClock.Instance.BlocksRoad(neighborPos, isFlooded);
+
                 // Only add if not flooded - treat flooded tiles as if they don't exist
                 if (!isFlooded)
                 {

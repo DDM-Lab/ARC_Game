@@ -1521,10 +1521,19 @@ public class TaskSystem : MonoBehaviour
         return null;
     }
 
-    public GameTask CreateTask(string title, TaskType type, string facility, string description)
+    /// <param name="officer">Who the task is for. Set before OnTaskCreated fires, because the alert
+    /// popup shows the officer at once. Defaults to GameTask's own default, DisasterOfficer.</param>
+    /// <param name="messages">The task's agent messages, also set before OnTaskCreated: the alert
+    /// popup reads an Alert task's messages at once, and one without messages leaves the popup
+    /// stuck when it comes back to it. Null keeps the empty list callers fill afterwards.</param>
+    public GameTask CreateTask(string title, TaskType type, string facility, string description,
+                               TaskOfficer officer = TaskOfficer.DisasterOfficer,
+                               List<AgentMessage> messages = null)
     {
         GameTask newTask = new GameTask(nextTaskId++, title, type, facility);
         newTask.description = description;
+        newTask.taskOfficer = officer;
+        if (messages != null) newTask.agentMessages = messages;
         newTask.taskImage = defaultTaskImage;
 
         // Set default timing based on task type
@@ -2298,6 +2307,11 @@ public class TaskSystem : MonoBehaviour
 
     MonoBehaviour FindFacilityByName(string facilityName)
     {
+        // Scenario maps (Phase 5) have over a hundred named communities and motels, and some names
+        // begin with others ("Motel 6" / "Motel 6 Cedar Rapids"), so exact names come first there,
+        // and the per-object log below (two lines per object, per call) is skipped.
+        if (ScenarioClock.Instance != null) return FindScenarioFacilityByName(facilityName);
+
         Debug.Log($"=== FIND FACILITY BY NAME ===");
         Debug.Log($"Looking for: '{facilityName}'");
 
@@ -2330,6 +2344,25 @@ public class TaskSystem : MonoBehaviour
         }
 
         Debug.Log("❌ No facility found");
+        return null;
+    }
+
+    /// <summary>FindFacilityByName on a scenario map: an exact name first, then today's partial
+    /// match, with the same rules (a Building must be operational).</summary>
+    static MonoBehaviour FindScenarioFacilityByName(string facilityName)
+    {
+        if (string.IsNullOrEmpty(facilityName)) return null;
+        Building[] buildings = FindObjectsOfType<Building>();
+        PrebuiltBuilding[] prebuilts = FindObjectsOfType<PrebuiltBuilding>();
+        foreach (Building b in buildings)
+            if (b.name == facilityName && b.IsOperational()) return b;
+        foreach (PrebuiltBuilding p in prebuilts)
+            if (p.name == facilityName) return p;
+        foreach (Building b in buildings)
+            if (b.name.Contains(facilityName) && b.IsOperational()) return b;
+        foreach (PrebuiltBuilding p in prebuilts)
+            if (p.name.Contains(facilityName)) return p;
+        Debug.Log($"FindFacilityByName: no facility named '{facilityName}'");
         return null;
     }
 

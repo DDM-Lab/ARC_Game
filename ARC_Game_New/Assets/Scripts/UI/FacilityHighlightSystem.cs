@@ -46,6 +46,16 @@ public class FacilityHighlightSystem : MonoBehaviour
 
         UIToggleButton.Instance?.SetHidden(true);
 
+        // A scenario map is too big to find a facility by panning alone (Phase 7): zoom to it,
+        // outline a community's whole area, then go back to where the player was.
+        var mapCamera = MapCameraController.Active;
+        if (mapCamera != null)
+        {
+            yield return StartCoroutine(RunScenarioHighlight(facility, mapCamera));
+            UIToggleButton.Instance?.SetHidden(false);
+            yield break;
+        }
+
         Vector3 originalCameraPos = Vector3.zero;
         bool movedCamera = false;
         if (Camera.main != null)
@@ -193,6 +203,49 @@ public class FacilityHighlightSystem : MonoBehaviour
             yield return StartCoroutine(PanCamera(Camera.main.transform.position, originalCameraPos));
 
         UIToggleButton.Instance?.SetHidden(false);
+    }
+
+    /// <summary>Scenario map: frame the facility (a community's area, or a placed object's cells,
+    /// or a few cells around it), outline or pulse it, then return to the earlier view. Takes
+    /// <see cref="TotalDuration"/>, like the pan on today's map.</summary>
+    IEnumerator RunScenarioHighlight(MonoBehaviour facility, MapCameraController mapCamera)
+    {
+        var saved = mapCamera.Current;
+        var applier = FindObjectOfType<MapConfigApplier>();
+        var sf = facility.GetComponent<ScenarioFacility>();
+        Rect area = new Rect((Vector2)facility.transform.position - new Vector2(3f, 3f), new Vector2(6f, 6f));
+        if (sf != null && sf.Placed != null && sf.Placed.Cells.Count > 0 && applier != null)
+        {
+            float half = 0.5f * applier.cellWorldSize;
+            Vector2 min = new Vector2(float.MaxValue, float.MaxValue), max = new Vector2(float.MinValue, float.MinValue);
+            foreach (var cell in sf.Placed.Cells)
+            {
+                Vector2 c = applier.GridToWorld(cell.x, cell.y);
+                min = Vector2.Min(min, c - new Vector2(half, half));
+                max = Vector2.Max(max, c + new Vector2(half, half));
+            }
+            area = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        }
+
+        yield return StartCoroutine(mapCamera.AnimateTo(mapCamera.ViewFor(area), cameraPanDuration));
+
+        var community = ScenarioCommunities.Instance != null ? ScenarioCommunities.Instance.Of(facility) : null;
+        SpriteRenderer sr = facility.GetComponentInChildren<SpriteRenderer>();
+        if (community != null)
+        {
+            ScenarioCommunities.Instance.Flash(community, highlightDuration);
+            yield return new WaitForSecondsRealtime(highlightDuration);
+        }
+        else if (sr != null && sr.enabled)
+        {
+            yield return StartCoroutine(PulseSprite(sr, highlightColor));
+        }
+        else
+        {
+            yield return new WaitForSecondsRealtime(highlightDuration);
+        }
+
+        yield return StartCoroutine(mapCamera.AnimateTo(saved, cameraPanDuration));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

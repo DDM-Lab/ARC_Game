@@ -3,6 +3,7 @@ using UnityEngine.UI;
 using TMPro;
 using System.Collections.Generic;
 using System.Linq;
+using Cora.Scenario;
 
 public class FacilityInfoPanel : MonoBehaviour
 {
@@ -241,12 +242,27 @@ public class FacilityInfoPanel : MonoBehaviour
         int population = prebuilt.GetCurrentPopulation();
         int populationCap = prebuilt.GetPopulationCapacity();
         ShowField(populationText);
-        SetTextSafe(populationText, $"Clients: {population}/{populationCap}");
-        SetTextColor(populationText, GetResourceColor(population, populationCap));
+        // A scenario community is a neighbourhood, not a shelter (Phase 7): its people are
+        // residents, and "Full" means nothing. Its flood line says how much of it is under water.
+        var community = ScenarioCommunities.Instance != null ? ScenarioCommunities.Instance.Of(prebuilt) : null;
+        if (community != null)
+        {
+            SetTextSafe(populationText, population == populationCap
+                ? $"Residents: {population:N0}"
+                : $"Residents: {population:N0} of {populationCap:N0}");
+            SetTextColor(populationText, normalColor);
+            HideField(statusText);
+        }
+        else
+        {
+            SetTextSafe(populationText, $"Clients: {population}/{populationCap}");
+            SetTextColor(populationText, GetResourceColor(population, populationCap));
 
-        string statusLabel = population >= populationCap ? "Full" : population > 0 ? "Occupied" : "Vacant";
-        SetTextSafe(statusText, $"Status: {statusLabel}");
-        SetTextColor(statusText, population >= populationCap ? errorColor : population > 0 ? goodColor : normalColor);
+            string statusLabel = population >= populationCap ? "Full" : population > 0 ? "Occupied" : "Vacant";
+            if (ScenarioClock.Instance != null) ShowField(statusText);   // hidden by a community's panel
+            SetTextSafe(statusText, $"Status: {statusLabel}");
+            SetTextColor(statusText, population >= populationCap ? errorColor : population > 0 ? goodColor : normalColor);
+        }
 
         // Meals — show for any prebuilt building with food storage
         var prebuiltStorage = prebuilt.GetResourceStorage();
@@ -376,6 +392,21 @@ public class FacilityInfoPanel : MonoBehaviour
 
     void UpdateFloodStatus(GameObject facilityObj)
     {
+        // A placed scenario object knows its cells (Phase 7): count the flooded ones, as the
+        // flood triggers do. Today's objects keep today's line.
+        var sf = facilityObj.GetComponent<ScenarioFacility>();
+        if (sf != null && sf.Placed != null && ScenarioClock.Instance != null)
+        {
+            int flooded = ScenarioClock.Instance.FootprintFloodCount(sf);
+            string unit = sf.Placed.Kind == PlacedKind.Community ? "tiles" : "cells";
+            ShowField(floodStatusText);
+            SetTextSafe(floodStatusText, flooded == 0
+                ? "Flood: none"
+                : $"Flood: {flooded} of {sf.Placed.Cells.Count} {unit} flooded");
+            SetTextColor(floodStatusText, flooded == 0 ? goodColor : errorColor);
+            return;
+        }
+
         // Check if facility is affected by flood
         bool isFlooded = IsAffectedByFlood(facilityObj);
 
@@ -469,6 +500,11 @@ public class FacilityInfoPanel : MonoBehaviour
 
     bool IsTaskSpecificToFacility(GameTask task, MonoBehaviour facility)
     {
+        // A scenario map has many similar names ("Cedar Hills" is part of "Cedar Hills Hilltop";
+        // "Motel 6" of "Motel 6 Cedar Rapids"), so a task belongs to the facility it names exactly.
+        if (ScenarioClock.Instance != null)
+            return task.affectedFacility == facility.name || HasDeliveryInvolvingSpecificFacility(task, facility);
+
         // TBA: Need better way to filter tasks
         // Direct facility name match
         if (task.affectedFacility != null &&

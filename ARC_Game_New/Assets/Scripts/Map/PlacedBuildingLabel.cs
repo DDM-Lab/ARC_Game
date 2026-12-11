@@ -9,6 +9,7 @@ public class PlacedBuildingLabel : MonoBehaviour
     RectTransform _rt;
     Canvas        _canvas;
     Camera        _cam;
+    CanvasGroup   _group;
 
     void Awake()
     {
@@ -17,6 +18,16 @@ public class PlacedBuildingLabel : MonoBehaviour
         _rt.anchorMax  = new Vector2(0.5f, 0.5f);
         _rt.pivot      = new Vector2(0.5f, 0.5f);
         _rt.localScale = Vector3.one;
+        // Hidden through a CanvasGroup, not SetActive: an inactive object gets no LateUpdate, so a
+        // label that once left the view never came back.
+        _group = GetComponent<CanvasGroup>();
+        if (_group == null) _group = gameObject.AddComponent<CanvasGroup>();
+    }
+
+    void Show(bool shown)
+    {
+        _group.alpha = shown ? 1f : 0f;
+        _group.blocksRaycasts = shown;
     }
 
     void Start()
@@ -35,9 +46,14 @@ public class PlacedBuildingLabel : MonoBehaviour
         bool visible = viewportPos.z > 0 &&
                        viewportPos.x >= 0 && viewportPos.x <= 1 &&
                        viewportPos.y >= 0 && viewportPos.y <= 1;
+        // A scenario map shows labels only when zoomed in (Phase 4); today's map always does.
+        var mapCamera = MapCameraController.Active;
+        if (mapCamera != null && !mapCamera.LabelsShown) visible = false;
+        // Only affected communities show their name (Phase 7).
+        if (visible && ScenarioCommunities.HidesLabel(target)) visible = false;
 
-        if (!visible) { gameObject.SetActive(false); return; }
-        if (!gameObject.activeSelf) gameObject.SetActive(true);
+        Show(visible);
+        if (!visible) return;
 
         RectTransform canvasRect = _canvas.GetComponent<RectTransform>();
         Vector2 canvasSize = canvasRect.sizeDelta;
