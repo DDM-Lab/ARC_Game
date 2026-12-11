@@ -2343,4 +2343,151 @@ public class AgentConversationUI : MonoBehaviour
         if (sendButton != null) sendButton.interactable = interactable;
         if (playerInputField != null) playerInputField.interactable = interactable;
     }
+
+    // ── Facility focus (a community's task badge on a scenario map) ──────
+
+    const float FacilityBlinkSeconds = 4f, FacilityBlinkPeriod = 0.8f;
+    static readonly Color FacilityBlinkColor = new Color(0.902f, 0.494f, 0.133f);   // #e67e22, the badge's orange
+    Coroutine facilityFocus;
+
+    /// <summary>
+    /// Opens the panel on the officer holding a facility's most recent open task, shows that task,
+    /// and blinks every open task of the facility for a few seconds: their rows in the task list,
+    /// and the tabs of other officers holding some. False (and nothing happens) if the facility has
+    /// no open task or the panel is hidden or locked for the simulation.
+    /// </summary>
+    public bool ShowFacilityTasks(string facilityName)
+    {
+        TaskSystem ts = TaskSystem.Instance;
+        if (ts == null || string.IsNullOrEmpty(facilityName) || !isActiveAndEnabled) return false;
+        if (mainPanel != null && !mainPanel.activeInHierarchy) return false;
+        if (expandButton != null && !expandButton.interactable) return false;
+
+        var open = new HashSet<GameTask>();
+        GameTask latest = null;
+        foreach (GameTask t in ts.GetAllActiveTasks())
+        {
+            if (t == null || t.taskType == TaskType.Alert || t.affectedFacility != facilityName) continue;
+            open.Add(t);
+            if (latest == null || t.timeCreated > latest.timeCreated
+                || (t.timeCreated == latest.timeCreated && t.taskId > latest.taskId))
+                latest = t;
+        }
+        if (latest == null) return false;
+
+        if (facilityFocus != null)
+        {
+            StopCoroutine(facilityFocus);
+            UpdateSelectedTaskHighlight();
+            UpdateAgentButtons();
+        }
+        facilityFocus = StartCoroutine(FocusFacilityTasks(facilityName, latest, open));
+        return true;
+    }
+
+    IEnumerator FocusFacilityTasks(string facilityName, GameTask latest, HashSet<GameTask> open)
+    {
+        while (isAnimating) yield return null;
+
+        currentSelectedAgent = latest.taskOfficer;
+        HideNewMessagePopup();
+        if (!isExpanded)
+        {
+            isExpanded = true;
+            if (agentBarImage != null) agentBarImage.sprite = ExpandedAgentBarImage;
+            yield return StartCoroutine(AnimateExpand(true));
+        }
+        else
+        {
+            RefreshHistoricalTasks();
+        }
+        UpdateAgentButtons();
+
+        currentSelectedTask = latest;
+        UpdateSelectedTaskHighlight();
+        DisplayTaskConversation(latest);
+        GameLogPanel.Instance?.LogUIInteraction("agent_info", "facility_tasks_shown",
+            $"facility={facilityName} | agent={currentSelectedAgent} | task=[{latest.taskType}] {latest.taskTitle} | open_tasks={open.Count}");
+
+        // Rows are looked up every frame, so a list rebuilt meanwhile (a new task, another
+        // officer's tab) blinks too. The list scrolls a frame later, once the rows it replaced
+        // (destroyed at the end of this frame) are out of its layout.
+        float start = Time.unscaledTime;
+        bool scrolled = false;
+        while (Time.unscaledTime - start < FacilityBlinkSeconds)
+        {
+            float pulse = 0.5f - 0.5f * Mathf.Cos((Time.unscaledTime - start) * 2f * Mathf.PI / FacilityBlinkPeriod);
+            BlinkFacilityTasks(open, pulse);
+            yield return null;
+            if (!scrolled)
+            {
+                scrolled = true;
+                ScrollTaskListTo(latest);
+            }
+        }
+        UpdateSelectedTaskHighlight();
+        UpdateAgentButtons();
+        facilityFocus = null;
+    }
+
+    void BlinkFacilityTasks(HashSet<GameTask> open, float pulse)
+    {
+        foreach (var kvp in taskButtonMap)
+        {
+            if (kvp.Value == null || !open.Contains(kvp.Key)) continue;
+            Image image = kvp.Value.GetComponent<Image>();
+            if (image != null) image.color = Color.Lerp(TaskRowColor(kvp.Key), FacilityBlinkColor, pulse);
+        }
+
+        var officers = new HashSet<TaskOfficer>();
+        foreach (GameTask t in open) officers.Add(t.taskOfficer);
+        foreach (TaskOfficer officer in officers)
+        {
+            bool shown = isExpanded && currentSelectedAgent == officer;
+            if (shown) continue;
+            SetButtonColor(OfficerButton(officer), Color.Lerp(inactiveAgentColor, FacilityBlinkColor, pulse));
+        }
+    }
+
+    /// <summary>A task row's colour as UpdateSelectedTaskHighlight sets it.</summary>
+    Color TaskRowColor(GameTask task)
+    {
+        if (task == currentSelectedTask) return selectedTaskColor;
+        if (task.status != TaskStatus.Active)
+        {
+            GetStatusColors(task.status, out Color bg, out _);
+            return bg;
+        }
+        return inactiveAgentColor;
+    }
+
+    Button OfficerButton(TaskOfficer officer)
+    {
+        switch (officer)
+        {
+            case TaskOfficer.DisasterOfficer:      return disasterOfficerButton;
+            case TaskOfficer.FoodMassCare:         return foodMassCareButton;
+            case TaskOfficer.LodgingMassCare:      return lodgingMassCareButton;
+            case TaskOfficer.WorkforceService:     return workforceServiceButton;
+            case TaskOfficer.ExternalRelationship: return externalRelationshipButton;
+            default:                               return null;
+        }
+    }
+
+    /// <summary>Scrolls the task list so a task's row is in view, centred where the list allows.</summary>
+    void ScrollTaskListTo(GameTask task)
+    {
+        if (historicalTasksScrollView == null || !taskButtonMap.TryGetValue(task, out GameObject row) || row == null) return;
+        RectTransform content = historicalTasksScrollView.content;
+        RectTransform viewport = historicalTasksScrollView.viewport != null
+            ? historicalTasksScrollView.viewport : (RectTransform)historicalTasksScrollView.transform;
+        if (content == null) return;
+        Canvas.ForceUpdateCanvases();
+        float hidden = content.rect.height - viewport.rect.height;
+        if (hidden <= 0f) return;
+        var rowRect = (RectTransform)row.transform;
+        Vector3 centre = content.InverseTransformPoint(rowRect.TransformPoint(rowRect.rect.center));
+        float fromTop = content.rect.yMax - centre.y - 0.5f * viewport.rect.height;
+        historicalTasksScrollView.verticalNormalizedPosition = 1f - Mathf.Clamp01(fromTop / hidden);
+    }
 }
