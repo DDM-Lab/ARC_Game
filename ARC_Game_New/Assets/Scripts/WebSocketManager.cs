@@ -14,6 +14,17 @@ public class AppConfig
     /// A value containing "://" is a full URL; anything else is a path inside StreamingAssets,
     /// e.g. "Scenarios/cedar-rapids-2008.scenario.json". Empty/absent = no scenario.</summary>
     public string scenarioUrl;
+    /// <summary>How a scenario map floods: "scheduled" (the package's frames; the default) or
+    /// "procedural" (today's random flood, spreading from the package's river). Read by
+    /// GameConfigLoader; ignored without a scenarioUrl.</summary>
+    public string floodMode;
+    /// <summary>true limits a scenario's build sites to the uses its package lists as verified
+    /// (allowedUses). Absent or false also offers the unverified ones. Read by GameConfigLoader;
+    /// ignored without a scenarioUrl.</summary>
+    public bool scenarioVerifiedUsesOnly;
+    /// <summary>How many vehicles a scenario map places, at random on dry road cells. Absent or 0
+    /// means today's 3. Read by GameConfigLoader; ignored without a scenarioUrl.</summary>
+    public int scenarioVehicleCount;
     public string logServerUrl;
     /// <summary>Post-game Qualtrics survey link, with {uid} standing in for the participant id
     /// (read by EndOfGamePanel). Overrides the link set in the scene, so it can be changed on the
@@ -282,7 +293,9 @@ public class WebSocketManager : MonoBehaviour
                                + ",\"scenario_url\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Url ?? "") + "\""
                                + ",\"scenario_id\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Id ?? "") + "\""
                                + ",\"scenario_hash\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Hash ?? "") + "\""
-                               + ",\"scenario_status\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Status ?? "") + "\"}";
+                               + ",\"scenario_status\":\"" + EscapeJson(Cora.Scenario.ScenarioLoader.Status ?? "") + "\""
+                               // The scenario's play settings (Phase 5); empty without a scenario.
+                               + ",\"scenario_settings\":\"" + EscapeJson(GameConfigLoader.ScenarioSettingsSummary()) + "\"}";
                 SendRawMessage(hello);
                 Debug.Log($"[WS] hello sent (config={configName}, map={GameConfigLoader.MapStatus}"
                           + $"{(string.IsNullOrEmpty(GameConfigLoader.MapHash) ? "" : " " + GameConfigLoader.MapHash)})");

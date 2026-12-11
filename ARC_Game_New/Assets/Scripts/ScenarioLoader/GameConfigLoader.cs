@@ -415,6 +415,40 @@ public class GameConfigLoader : MonoBehaviour
     /// A study deployment should refuse to run rather than silently use another map.</summary>
     public static bool MapFatal { get; private set; } = false;
 
+    public const string FloodModeScheduled = "scheduled";
+    public const string FloodModeProcedural = "procedural";
+    /// <summary>How a scenario map floods (config.json <c>floodMode</c>): "scheduled", the
+    /// package's frames (the default), or "procedural", today's random flood spreading from the
+    /// package's river. Unused without a scenario.</summary>
+    public static string ScenarioFloodMode { get; private set; } = FloodModeScheduled;
+
+    /// <summary>config.json <c>scenarioVerifiedUsesOnly</c>: a scenario's build sites offer only
+    /// their verified uses. False (the default) also offers the unverified ones. Unused without a scenario.</summary>
+    public static bool ScenarioVerifiedUsesOnly { get; private set; }
+
+    /// <summary>Today's map places 3 vehicles; a scenario map places this many unless config.json
+    /// sets <c>scenarioVehicleCount</c>.</summary>
+    public const int DefaultScenarioVehicleCount = 3;
+    /// <summary>config.json <c>scenarioVehicleCount</c>, or <see cref="DefaultScenarioVehicleCount"/>
+    /// when absent or 0. Unused without a scenario.</summary>
+    public static int ScenarioVehicleCount { get; private set; } = DefaultScenarioVehicleCount;
+
+    /// <summary>The scenario settings from config.json, for provenance (hello, log export):
+    /// "floodMode=scheduled;verifiedUsesOnly=false;vehicles=3". Empty when no scenario is set.</summary>
+    public static string ScenarioSettingsSummary() =>
+        string.IsNullOrEmpty(Cora.Scenario.ScenarioLoader.Url) ? ""
+            : $"floodMode={ScenarioFloodMode};verifiedUsesOnly={(ScenarioVerifiedUsesOnly ? "true" : "false")};vehicles={ScenarioVehicleCount}";
+
+    static string ParseFloodMode(string value)
+    {
+        string v = (value ?? "").Trim().ToLowerInvariant();
+        if (v == "" || v == FloodModeScheduled) return FloodModeScheduled;
+        if (v == FloodModeProcedural) return FloodModeProcedural;
+        Debug.LogWarning($"GameConfigLoader: floodMode '{value}' in config.json is not " +
+                         $"'{FloodModeScheduled}' or '{FloodModeProcedural}'; using '{FloodModeScheduled}'.");
+        return FloodModeScheduled;
+    }
+
     static string ShortHash(string s)
     {
         if (string.IsNullOrEmpty(s)) return "";
@@ -444,6 +478,10 @@ public class GameConfigLoader : MonoBehaviour
                     mapConfigServerUrl = cfg.mapConfigUrl;
                 strictMap = cfg != null && cfg.strictMap;
                 scenarioUrl = cfg?.scenarioUrl;
+                ScenarioFloodMode = ParseFloodMode(cfg?.floodMode);
+                ScenarioVerifiedUsesOnly = cfg != null && cfg.scenarioVerifiedUsesOnly;
+                ScenarioVehicleCount = cfg != null && cfg.scenarioVehicleCount > 0
+                    ? cfg.scenarioVehicleCount : DefaultScenarioVehicleCount;
             }
         }
         MapUrl = mapConfigServerUrl ?? "";

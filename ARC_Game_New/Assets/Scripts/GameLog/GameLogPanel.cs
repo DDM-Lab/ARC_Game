@@ -337,6 +337,9 @@ public class LogExportData
     public string scenarioId;
     public string scenarioHash;
     public string scenarioUrl;
+    // The scenario's play settings from config.json (Phase 5): flood mode, verified-only uses,
+    // vehicle count. Empty without a scenario.
+    public string scenarioSettings;
 
     // ── Authoritative runtime configuration ──
     // initial* above and mapConfigJson.parameters are what two DIFFERENT, independent sources
@@ -1227,6 +1230,7 @@ public class GameLogPanel : MonoBehaviour
         exportData.scenarioId = Cora.Scenario.ScenarioLoader.Id;
         exportData.scenarioHash = Cora.Scenario.ScenarioLoader.Hash;
         exportData.scenarioUrl = Cora.Scenario.ScenarioLoader.Url;
+        exportData.scenarioSettings = GameConfigLoader.ScenarioSettingsSummary();
         if (exportData.mapFromServer)
         {
             try { exportData.mapConfigJson = JsonUtility.ToJson(GameConfigLoader.Instance.GetMapConfig()); }

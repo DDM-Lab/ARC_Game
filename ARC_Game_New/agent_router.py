@@ -5371,6 +5371,9 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
     scenario_id = _clip(msg.get("scenario_id"), 64)
     scenario_hash = _clip(msg.get("scenario_hash"), 64)
     scenario_status = _clip(msg.get("scenario_status"), 24)
+    # The scenario's play settings (flood mode, verified-only uses, vehicle count), as
+    # "key=value;..."; empty without a scenario.
+    scenario_settings = _clip(msg.get("scenario_settings"), 200)
     if not api_key or not service.key_known(api_key):
         await websocket.send_text(json.dumps({"type": "hello_error", "error": "invalid_api_key"}))
         await websocket.close(code=1008, reason="invalid api key")
@@ -5443,7 +5446,7 @@ async def _handshake(websocket: WebSocket) -> Optional[Session]:
         # fact. The router RECORDS these; it never serves or validates map content.
         "map": {"url": map_url, "hash": map_hash, "status": map_status},
         "scenario": {"url": scenario_url, "id": scenario_id, "hash": scenario_hash,
-                     "status": scenario_status},
+                     "status": scenario_status, "settings": scenario_settings},
         # The weights that turn Unity's rewardMetrics into `score`. Every wing (live, RL,
         # benchmark) shares reward_scoring.compute_score_components, so scores ARE directly
         # comparable — but only under the SAME weights. Without this stamp, retuning a weight
