@@ -48,7 +48,11 @@ public class AbandonedSite : MonoBehaviour
         UpdateVisualState();
     }
     
-    void OnMouseDown()
+    // Today's map acts on the press; a scenario map on a release that wasn't a drag of the map.
+    void OnMouseDown() { if (MapCameraController.ClickOnPress) Click(); }
+    void OnMouseUpAsButton() { if (MapCameraController.ClickOnRelease) Click(); }
+
+    void Click()
     {
         if (ShouldBlockInteraction()) return;
         

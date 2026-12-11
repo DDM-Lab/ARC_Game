@@ -241,8 +241,14 @@ public class BuildingUIOverlay : MonoBehaviour
         // Convert world position to viewport position (0-1 range)
         Vector3 viewportPos = mainCamera.WorldToViewportPoint(worldPos);
         
+        // A scenario map zooms: there the overlay scales with the map and hides when zoomed out,
+        // with the building labels. Today's map keeps the fixed size.
+        MapCameraController mapCamera = MapCameraController.Active;
+        float scale = mapCamera != null ? mapCamera.OverlayScale : 1f;
+
         // Check if building is visible on screen
-        if (viewportPos.z > 0 && viewportPos.x >= 0 && viewportPos.x <= 1 && viewportPos.y >= 0 && viewportPos.y <= 1)
+        if (viewportPos.z > 0 && viewportPos.x >= 0 && viewportPos.x <= 1 && viewportPos.y >= 0 && viewportPos.y <= 1
+            && (mapCamera == null || mapCamera.LabelsShown))
         {
             // Make sure overlay is visible
             if (!uiOverlay.activeSelf)
@@ -266,13 +272,14 @@ public class BuildingUIOverlay : MonoBehaviour
             }
             
             // Apply offset
-            screenPos += uiOffset;
+            screenPos += uiOffset * scale;
             
             // Set position
             RectTransform rectTransform = uiOverlay.GetComponent<RectTransform>();
             if (rectTransform != null)
             {
                 rectTransform.anchoredPosition = screenPos;
+                if (mapCamera != null) rectTransform.localScale = new Vector3(scale, scale, 1f);
             }
         }
         else

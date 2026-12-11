@@ -63,6 +63,11 @@ public class FacilityInfoManager : MonoBehaviour
     
     void Update()
     {
+        // On a scenario map (Phase 7) objects open their panel on a click release, communities by
+        // their whole area (ScenarioCommunities). This press-and-radius picking would open the
+        // first community or motel within clickRadius, even when the press starts a drag of the map.
+        if (MapCameraController.Active != null) return;
+
         HandleMouseInput();
         HandleHoverEffects();
         HandleClickOutside();
