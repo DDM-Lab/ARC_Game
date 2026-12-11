@@ -127,7 +127,9 @@ namespace Cora.Scenario
                 Debug.LogWarning($"[Scenario] {error}. Continuing without a scenario.");
         }
 
-        static string Resolve(string configured)
+        /// <summary>A configured URL as it is downloaded: a path relative to StreamingAssets, or a
+        /// full URL (http and https ones skip the browser cache).</summary>
+        public static string Resolve(string configured)
         {
             if (configured.Contains("://"))
             {

@@ -1,5 +1,5 @@
 // Generated from schema/scenario.schema.json by schema/build_csharp.py.
-// JsonUtility DTOs for the CORA scenario package 2.1. NOT COMPILED in the build environment.
+// JsonUtility DTOs for the CORA scenario package 2.2. NOT COMPILED in the build environment.
 using System;
 
 namespace Cora.Scenario
@@ -26,6 +26,7 @@ namespace Cora.Scenario
         public ScenarioPackageHistoricalFacilities[] historicalFacilities;
         public ScenarioPackageLandmarks[] landmarks;
         public ScenarioPackageEvents[] events;
+        public ScenarioPackageKeepOpen[] keepOpen;
         public ScenarioPackageFlood flood;
         public ScenarioPackageSources[] sources;
         public string[] notes;
@@ -176,6 +177,8 @@ namespace Cora.Scenario
         public string displayName;
         public string placeLabel;
         public string placeLabelBasis;
+        public string placeLabelSource;
+        public double placeLabelShare;
         public string kind;
         public string geoid;
         public string boundarySource;
@@ -303,6 +306,23 @@ namespace Cora.Scenario
         public string target;
         public string attribute;
         public string value;
+    }
+
+    [Serializable]
+    public class ScenarioPackageKeepOpen
+    {
+        public string id;
+        public string title;
+        public string[] roadIds;
+        public string[] bridgeIds;
+        public Cell[] tiles;
+        public string status;
+        public double maxDepthM;
+        public string basis;
+        public string[] sources;
+        public string verification;
+        public string note;
+        public string provenance;
     }
 
     [Serializable]
