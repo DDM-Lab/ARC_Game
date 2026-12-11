@@ -18,7 +18,20 @@ public class RoadConnection : MonoBehaviour
     private Vector3Int nearestRoadPosition;
     private float lastCheckTime = 0f;
     private float checkInterval = 1f; // Check connection every second
-    
+
+    // Scenario maps only (ScenarioFacility): the package's access cell, in road-tilemap cells.
+    private bool hasAccessCell;
+    private Vector3Int accessCell;
+
+    /// <summary>Uses a fixed road cell, the scenario package's accessCell, instead of searching
+    /// for the nearest road. Falls back to the search while that cell isn't a game road.</summary>
+    public void SetAccessCell(Vector3Int cell)
+    {
+        hasAccessCell = true;
+        accessCell = cell;
+        if (roadManager != null) CheckRoadConnection();
+    }
+
     void Start()
     {
         // Find road manager
@@ -56,8 +69,11 @@ public class RoadConnection : MonoBehaviour
         Vector3 buildingPosition = transform.position;
         bool wasConnected = isConnectedToRoad;
         
-        // Use pathfinding system's road finding logic
-        Vector3Int nearestRoad = roadManager.FindNearestRoadPosition(buildingPosition);
+        // Use pathfinding system's road finding logic. On a scenario map the package names the
+        // road cell (accessCell); the search is the fallback if that cell isn't a game road.
+        Vector3Int nearestRoad = hasAccessCell && roadManager.HasRoadAt(accessCell)
+            ? accessCell
+            : roadManager.FindNearestRoadPosition(buildingPosition);
         
         // If a road was found, we're connected
         isConnectedToRoad = roadManager.HasRoadAt(nearestRoad);

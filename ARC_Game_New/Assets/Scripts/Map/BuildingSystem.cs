@@ -39,6 +39,8 @@ public class BuildingSystem : MonoBehaviour
     };
     private Dictionary<BuildingType, int> buildingNameCounters = new Dictionary<BuildingType, int>();
     public IReadOnlyList<AbandonedSite> RegisteredSites => registeredSites;
+    /// <summary>The site chosen for a new building, or null.</summary>
+    public AbandonedSite SelectedSite => selectedSite;
     private string GenerateBuildingName(BuildingType type)
     {
         if (!buildingNameCounters.ContainsKey(type))
@@ -169,6 +171,16 @@ public class BuildingSystem : MonoBehaviour
             return false;
         }
 
+        // Scenario sites offer only the uses their package lists (Phase 4). Today's sites have no
+        // ScenarioFacility and accept every type, as before.
+        var facility = site.GetComponent<ScenarioFacility>();
+        if (facility != null && !facility.AllowsBuilding(buildingType))
+        {
+            Debug.LogWarning($"Site {site.GetId()} ({facility.DisplayName}) does not allow a {buildingType}");
+            GameLogPanel.Instance.LogError($"Site {site.GetId()} ({facility.DisplayName}) does not allow a {buildingType} but was attempted to build one");
+            return false;
+        }
+
         // Check if this is the first time constructing
         if (FirstTimeActionTracker.Instance != null && FirstTimeActionTracker.Instance.IsFirstConstruct())
         {
@@ -236,6 +248,10 @@ public class BuildingSystem : MonoBehaviour
                 buildingComponent.Initialize(buildingType, site.GetId(), constructionRounds);
                 buildingComponent.SetBuildingName(GenerateBuildingName(buildingType));
             }
+
+            // A scenario site passes on its size, capacity multiplier and road access (Phase 4).
+            var scenarioSite = site.GetComponent<ScenarioFacility>();
+            if (scenarioSite != null) scenarioSite.ApplyToBuilding(newBuilding);
 
             // Deduct construction cost
             int constructionCost = buildingType switch

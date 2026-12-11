@@ -82,6 +82,7 @@ public class BuildingSelectionUI : MonoBehaviour
         if (hasSiteSelected)
         {
             selectSitePromptText.gameObject.SetActive(false);
+            ShowScenarioSiteUses(buildingSystem.SelectedSite);
 
             // Show selection panel
             if (selectionPanel != null)
@@ -100,6 +101,17 @@ public class BuildingSelectionUI : MonoBehaviour
             if (buildingStatsUI != null)
                 buildingStatsUI.ShowStatsPanel();
         }
+    }
+
+    /// <summary>On a scenario site, only the uses its package lists can be chosen (Phase 4).
+    /// Today's sites have no ScenarioFacility, and the buttons are left as they are.</summary>
+    void ShowScenarioSiteUses(AbandonedSite site)
+    {
+        var facility = site != null ? site.GetComponent<ScenarioFacility>() : null;
+        if (facility == null) return;
+        if (kitchenButton != null) kitchenButton.interactable = facility.AllowsBuilding(BuildingType.Kitchen);
+        if (shelterButton != null) shelterButton.interactable = facility.AllowsBuilding(BuildingType.Shelter);
+        if (caseworkButton != null) caseworkButton.interactable = facility.AllowsBuilding(BuildingType.CaseworkSite);
     }
 
     public void HideAllPanels()
