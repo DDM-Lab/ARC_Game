@@ -154,8 +154,10 @@ plugins/*/
 data/
 rhea_pull_20260911/
 
-# Scenario packages: only the Cedar Rapids package is shared. Its baked photo folder (*.basemap/,
-# Linn County imagery, not for resale) and any other package stay on this machine.
+# Scenario packages: only the Cedar Rapids package and its baked photo folder are shared (the photo
+# is Linn County imagery, not for sale or resale). Any other package stays on this machine.
 /[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/*
 !/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.scenario.json
 !/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.scenario.json.meta
+!/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.basemap/
+!/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.basemap.meta

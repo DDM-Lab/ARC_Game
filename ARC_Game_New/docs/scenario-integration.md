@@ -19,10 +19,10 @@ Flood tiles must show depth the way the `real_flood_sim` visualizer does.
 
 ## Rules for this work
 
-- **Keep it private.**
+- **What is shared.**
   - The owner pushed `feature/scenario-loader` to GitHub on 2026-12-11. DDM-Lab/ARC_Game is public.
-  - At the owner's request (2026-12-11) the Cedar Rapids package is committed: `Assets/StreamingAssets/Scenarios/cedar-rapids-2008.scenario.json`. Other packages, and the baked photo folders (`*.basemap/`), stay git-ignored.
-  - A build copies that folder. The Cedar Rapids photo is Linn County imagery ("Not for sale or resale"), so builds that contain it stay on this machine.
+  - At the owner's request (2026-12-11) the Cedar Rapids package and its background photo are committed: `Assets/StreamingAssets/Scenarios/cedar-rapids-2008.scenario.json` and `cedar-rapids-2008.basemap/`. The photo's JPEG chunks go through Git LFS, like the repo's other images. Other packages and photo folders stay git-ignored.
+  - The photo is Linn County imagery, credited in the game as "Not for sale or resale". Keep the credit line, and don't sell the photo or a build that contains it.
 - **Scope:** each phase builds only what the owner asked for. Put borderline extras in a "left out" list and don't build them.
 - **The flood repo is separate.**
   - `C:\Users\Shanzhi\Documents\GitHub\real_flood_sim` is the private repo `yuchen-2001/real_flood_sim`. It is a separate project.
@@ -421,7 +421,7 @@ The owner asked for the map to look like the `real_flood_sim` visualizer's (`eng
   - `MapConfigApplier.ApplyScenario` adds the style before the clock.
   - The footprint and hovered-area orders use `ScenarioMapStyle.FootprintOrder`.
   - `ScenarioLoader.Resolve` is public, so the basemap resolves like the package.
-- **On this machine:** `Assets/StreamingAssets/Scenarios/cedar-rapids-2008.basemap/` is baked (git-ignored; the package itself is committed).
+- **In the repository:** `Assets/StreamingAssets/Scenarios/cedar-rapids-2008.basemap/`, baked 2026-11-22 and committed 2026-12-11 (JPEGs in Git LFS).
 
 **Checks (2026-11-22):**
 - **Compile:** Roslyn against the project files: no errors.
@@ -450,7 +450,7 @@ The owner asked for the map to look like the `real_flood_sim` visualizer's (`eng
 - A sharper photo.
 
 **Things to know:**
-- **Photo terms:** Linn County's credit says "Not for sale or resale". The folder is in StreamingAssets, which every build copies, so builds that contain it stay on this machine.
+- **Photo terms:** Linn County's credit says "Not for sale or resale". The folder is committed, and every build copies StreamingAssets: keep the credit line on screen, and don't sell the photo or a build that contains it.
 - **WebGL:**
   - the download grows by 4.4 MB;
   - DXT1 needs the browser's S3TC support; without it the chunks stay uncompressed (about 8 times the GPU memory);
@@ -646,7 +646,7 @@ The owner found the community display and interaction weird. The cause: a packag
 
 **The Cedar Rapids package itself:** `real_flood_sim/scenarios/cedar-rapids-2008/out/package/cedar-rapids-2008.scenario.json`. The committed copy is that file as built on 2026-11-23 (SHA-256 `e21c06e6…`). After rebuilding it, copy it into `Assets/StreamingAssets/Scenarios/`, run the tests and commit it.
 
-**Its background photo (Phase 6):** bake it after copying the package, from `ARC_Game_New`. It downloads 340 tiles once (about 15 s) and writes `Scenarios/cedar-rapids-2008.basemap/`:
+**Its background photo (Phase 6):** the committed folder was baked on 2026-11-22. The game refuses a photo whose grid or bounds don't match the package, so rebake it if a rebuilt package changes them, and commit the folder. Run this from `ARC_Game_New`. It downloads 340 tiles once (about 15 s) and writes `Scenarios/cedar-rapids-2008.basemap/`:
 
 ```
 .venv\Scripts\python.exe tools/bake_scenario_basemap.py Assets/StreamingAssets/Scenarios/cedar-rapids-2008.scenario.json ^

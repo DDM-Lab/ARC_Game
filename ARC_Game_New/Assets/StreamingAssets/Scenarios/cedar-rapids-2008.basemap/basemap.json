@@ -1,0 +1,168 @@
+{
+ "format": 1,
+ "scenarioId": "cedar-rapids-2008",
+ "grid": {
+  "width": 69,
+  "height": 59,
+  "north": 42.0194,
+  "south": 41.8922,
+  "west": -91.748819,
+  "east": -91.548781
+ },
+ "pxPerCell": 64,
+ "chunkCells": 16,
+ "rowOrder": "north_to_south",
+ "chunks": [
+  {
+   "file": "chunk_0_0.jpg",
+   "row": 0,
+   "col": 0,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_0_1.jpg",
+   "row": 0,
+   "col": 16,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_0_2.jpg",
+   "row": 0,
+   "col": 32,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_0_3.jpg",
+   "row": 0,
+   "col": 48,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_0_4.jpg",
+   "row": 0,
+   "col": 64,
+   "rows": 16,
+   "cols": 5
+  },
+  {
+   "file": "chunk_1_0.jpg",
+   "row": 16,
+   "col": 0,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_1_1.jpg",
+   "row": 16,
+   "col": 16,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_1_2.jpg",
+   "row": 16,
+   "col": 32,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_1_3.jpg",
+   "row": 16,
+   "col": 48,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_1_4.jpg",
+   "row": 16,
+   "col": 64,
+   "rows": 16,
+   "cols": 5
+  },
+  {
+   "file": "chunk_2_0.jpg",
+   "row": 32,
+   "col": 0,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_2_1.jpg",
+   "row": 32,
+   "col": 16,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_2_2.jpg",
+   "row": 32,
+   "col": 32,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_2_3.jpg",
+   "row": 32,
+   "col": 48,
+   "rows": 16,
+   "cols": 16
+  },
+  {
+   "file": "chunk_2_4.jpg",
+   "row": 32,
+   "col": 64,
+   "rows": 16,
+   "cols": 5
+  },
+  {
+   "file": "chunk_3_0.jpg",
+   "row": 48,
+   "col": 0,
+   "rows": 11,
+   "cols": 16
+  },
+  {
+   "file": "chunk_3_1.jpg",
+   "row": 48,
+   "col": 16,
+   "rows": 11,
+   "cols": 16
+  },
+  {
+   "file": "chunk_3_2.jpg",
+   "row": 48,
+   "col": 32,
+   "rows": 11,
+   "cols": 16
+  },
+  {
+   "file": "chunk_3_3.jpg",
+   "row": 48,
+   "col": 48,
+   "rows": 11,
+   "cols": 16
+  },
+  {
+   "file": "chunk_3_4.jpg",
+   "row": 48,
+   "col": 64,
+   "rows": 11,
+   "cols": 5
+  }
+ ],
+ "source": {
+  "name": "2008 aerial photos, normal river level",
+  "tiles": "https://tiles.arcgis.com/tiles/i14SLLmXo7Hn9vNc/arcgis/rest/services/Imagery2008/MapServer/tile/{z}/{y}/{x}",
+  "zoom": 15,
+  "tileSize": 256,
+  "tilesFound": 340,
+  "tilesMissing": 0
+ },
+ "attribution": "Aerial photos: Linn County, Iowa GIS, 2008 imagery. Not for sale or resale.",
+ "bakedAt": "2026-11-22T22:54:49Z",
+ "tool": "tools/bake_scenario_basemap.py"
+}
