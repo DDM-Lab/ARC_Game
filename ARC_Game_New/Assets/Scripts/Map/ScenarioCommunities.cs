@@ -329,11 +329,12 @@ public class ScenarioCommunities : MonoBehaviour
         }
     }
 
-    /// <summary>The badges' layer. In MainScene it is in the HUD canvas right after the Building UI
-    /// Overlay, so badges draw over the map, facilities and building overlays and under every other
-    /// panel, which also take the clicks where they cover a badge. Without that overlay (a test
-    /// scene) it is on the scenario overlay canvas.</summary>
-    RectTransform BadgeLayer()
+    /// <summary>The badges' layer, created on first use. In MainScene it is in the HUD canvas right
+    /// after the Building UI Overlay, so badges draw over the map, facilities and building overlays
+    /// and under every other panel, which also take the clicks where they cover a badge. Without that
+    /// overlay (a test scene) it is on the scenario overlay canvas. The map's info panels (photo
+    /// credit, round label) go right after it, on ScenarioOverlayUI's info layer.</summary>
+    public RectTransform BadgeLayer()
     {
         if (badgeLayer != null) return badgeLayer;
         Transform overlay = BuildingUIOverlay.Instance != null ? BuildingUIOverlay.Instance.uiContainer : null;

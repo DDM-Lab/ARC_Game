@@ -188,15 +188,18 @@ public class ScenarioMapStyle : MonoBehaviour
         if (Application.isPlaying && terrain != null && !Mathf.Approximately(appliedOpacity, Opacity)) ApplyOpacity();
     }
 
+    /// <summary>Shows the photo's credit line at the bottom left, on the map's info layer: over the
+    /// community task badges and under every panel (see <see cref="ScenarioOverlayUI.InfoPanel"/>).</summary>
     void OnPhotoReady()
     {
         ApplyOpacity();
-        credit = ScenarioOverlayUI.Panel("ScenarioPhotoCredit", Vector2.zero, Vector2.zero, out RectTransform panel, 15f);
+        credit = ScenarioOverlayUI.InfoPanel("ScenarioPhotoCredit", Vector2.zero, Vector2.zero, out RectTransform panel,
+                                             15f * ScenarioOverlayUI.HudUnit);
         credit.text = basemap.Attribution;
         credit.color = new Color(1f, 1f, 1f, 0.85f);
         panel.GetComponent<UnityEngine.UI.Image>().color = new Color(0.07f, 0.09f, 0.11f, 0.55f);
         ScenarioOverlayUI.Fit(panel, credit);
-        panel.anchoredPosition = new Vector2(12f, 100f);
+        panel.anchoredPosition = new Vector2(12f, 100f) * ScenarioOverlayUI.HudUnit;
     }
 
     // ── Tile colours ───────────────────────────────────────────────────────────

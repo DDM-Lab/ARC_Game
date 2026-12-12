@@ -382,7 +382,7 @@ The owner asked for the map to look like the `real_flood_sim` visualizer's (`eng
 - **Where the game looks:** next to the package. `Scenarios/<name>.scenario.json` → `Scenarios/<name>.basemap/basemap.json`. There is no config key.
   - Without the folder the map is drawn opaque in the visualizer's colours, with no photo.
   - A photo baked for another grid size or other bounds is refused with a warning.
-- **The photo shows once all its chunks have loaded** (2.5 s in the headless build). Until then the colours are opaque. A credit line (from `basemap.json`) then shows at the bottom left.
+- **The photo shows once all its chunks have loaded** (2.5 s in the headless build). Until then the colours are opaque. A credit line (from `basemap.json`) then shows at the bottom left. It is on the map's info layer (`ScenarioMapInfo`, in the HUD canvas right after the community task badges, made by `ScenarioOverlayUI.InfoPanel`), with the round label, so both draw over the badges and under every panel, such as the daily report. The hide-UI button hides and shows the layer with the rest of the UI (`UIToggleButton.AddTarget`).
 - **Opacity over the photo: 0.22 for the tile colours and 0.1 for the grid,** where the visualizer uses 35% and 0.2.
   - The game blends see-through colours in linear colour space, the browser in sRGB, so equal numbers look lighter in the game.
   - These values give the visualizer's result on the Cedar Rapids photo and terrain: per-pixel difference about 4 of 255 for terrain and the lighter flood classes.
@@ -532,7 +532,7 @@ The owner found the community display and interaction weird. The cause: a packag
   - No-scenario comparison not rerun: every game change here runs only with a scenario (`ScenarioPlacement`, `ScenarioTileInspector`), plus a comment in `FacilityInfoPanel` and two new fields in `ScenarioPackage.cs`.
 
 **Task badges: layering and click (2026-12-10).** The owner's request: the badges should sit behind the facility info panel and all other UI, above only the map, facilities and the Building UI Overlay; and clicking one should open the agent conversation panel on the community's most recent task and blink all of its existing tasks.
-- **Layer:** the badges were on the scenario overlay canvas (sorting order 10), so they drew over every panel. They now live in a `CommunityTaskBadges` container that `ScenarioCommunities` creates in MainScene's HUD `Canvas` as the child right after `BuildingUIOverlay` (found through `BuildingUIOverlay.Instance.uiContainer`). Within one canvas, UI draws in child order, so the badges draw over the map, facilities and building overlays and under `VehicleUIOverlay` and every later panel. Those panels also take the clicks where they cover a badge. Without a `BuildingUIOverlay` (a test scene) the badges stay on the overlay canvas. The round label and tile tooltip stay on the overlay canvas, above everything.
+- **Layer:** the badges were on the scenario overlay canvas (sorting order 10), so they drew over every panel. They now live in a `CommunityTaskBadges` container that `ScenarioCommunities` creates in MainScene's HUD `Canvas` as the child right after `BuildingUIOverlay` (found through `BuildingUIOverlay.Instance.uiContainer`). Within one canvas, UI draws in child order, so the badges draw over the map, facilities and building overlays and under `VehicleUIOverlay` and every later panel. Those panels also take the clicks where they cover a badge. Without a `BuildingUIOverlay` (a test scene) the badges stay on the overlay canvas. The tile tooltip stays on the overlay canvas, above everything. (The round label and photo credit moved under the panels on 2026-12-12, in `ScenarioMapInfo` right after the badges.)
   - The HUD canvas scales from 1440 × 1024 matched on height, so the font is 14.2 (15 px at 1080 p, as before). Positions come from `RectTransformUtility` against the HUD canvas and its camera.
 - **Click:** each badge is a `Button` (its image is a raycast target; navigation off, since the arrow keys pan the map). A press on UI never starts a map drag (`MapCameraController` already checks), and `ScenarioCommunities.OnRelease` already ignores releases over UI.
   - It calls the new `AgentConversationUI.ShowFacilityTasks(name)`. The facility's open tasks are the ones the badge counts: active, not alerts, `affectedFacility` equal to the community's name. The newest (by `timeCreated`, then `taskId`) decides the officer. The panel expands on that officer (or refreshes if already open), selects and shows that task, and scrolls the task list to it.
@@ -573,7 +573,7 @@ The owner found the community display and interaction weird. The cause: a packag
 - sites: 226 site icons still show at all zooms (the same clutter; the same rule could apply to them);
 - route previews (two places) still pan without zooming;
 - a list of affected communities in the HUD;
-- the round label ("Day 4, round 2 - …") and the tile tooltip are still on the overlay canvas, so they draw over every panel and popup, as the badges did. They could move the same way.
+- the tile tooltip is still on the overlay canvas, so it draws over every panel and popup, though it hides while the pointer is over UI. (The round label moved under the panels on 2026-12-12.)
 - vehicle overlays (`VehicleUIOverlay`) are screen-space at a fixed size too, and probably need the same scaling;
 - motels sharing a cell pile their name labels on top of each other at close zoom (south of downtown: Red Roof Inn, Residence Inn, Home2 Suites …).
 
@@ -634,7 +634,7 @@ The owner found the community display and interaction weird. The cause: a packag
    - Three vehicles start on dry roads, at different places for different seeds.
    - Late in the game, expect pauses of several seconds at round and day changes (see "Performance on a scenario map").
 8. **Phase 6:** the map looks like the visualizer's.
-   - A few seconds after the map appears, the aerial photo shows under it, and the Console has `[ScenarioMap] Background photo … DXT1 with 11 mip levels; loaded in … ms`. The credit line sits at the bottom left.
+   - A few seconds after the map appears, the aerial photo shows under it, and the Console has `[ScenarioMap] Background photo … DXT1 with 11 mip levels; loaded in … ms`. The credit line sits at the bottom left, and the daily report covers it.
    - Today's grass, beige road and forest tiles are gone.
    - Game roads are dark lines and other roads thin grey ones. Streets inside river tiles are dotted, and the river has a white bank line.
    - Communities have purple boundaries, and the grid is faint.

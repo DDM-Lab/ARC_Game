@@ -26,8 +26,10 @@ public class ScenarioFloodView : MonoBehaviour
     public void Init(ScenarioRules rules)
     {
         Rules = rules;
-        label = ScenarioOverlayUI.Panel("ScenarioRoundLabel", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), out labelPanel);
-        labelPanel.anchoredPosition = new Vector2(0f, 120f);
+        // On the map's info layer, with the photo credit: over the community task badges, under every panel.
+        label = ScenarioOverlayUI.InfoPanel("ScenarioRoundLabel", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), out labelPanel,
+                                            24f * ScenarioOverlayUI.HudUnit);
+        labelPanel.anchoredPosition = new Vector2(0f, 120f) * ScenarioOverlayUI.HudUnit;
     }
 
     /// <summary>Shows a round, counted from 0 over the package's rounds.</summary>
