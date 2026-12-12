@@ -6,6 +6,8 @@ A Unity-based disaster relief operations game with multi-agent AI support for re
 
 ### Configuration Guides
 
+- **[Choosing a Map](docs/CHOOSING_A_MAP.md)** - Which map the game loads (real-world scenario, remote map from Talos, or the default layout) and how to pick it in `config.json`
+
 - **[Agent Configuration Guide](AGENT_CONFIG_GUIDE.md)** - Complete reference for configuring the multi-agent AI system
   - How to set up different agent types (auto, choices, coach, manual)
   - Action and observation space configuration

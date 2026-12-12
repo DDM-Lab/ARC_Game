@@ -129,6 +129,8 @@ cohort's data — there is no parameter that widens it.
 
 Maps come from `mapConfigUrl` in the client's `StreamingAssets/config.json`, fetched by
 `GameConfigLoader` — deliberately **outside** the router, which stays an LLM/session concern.
+How to pick between a real-world scenario, a remote map and the default layout:
+[CHOOSING_A_MAP.md](CHOOSING_A_MAP.md).
 This is what lets a partner expose a map derived from proprietary data without CORA ever seeing
 the source data.
 
