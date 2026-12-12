@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -63,6 +64,17 @@ public class PathfindingSystem : MonoBehaviour
     
     private Dictionary<Vector3Int, PathNode> searchedNodes;
 
+    /// <summary>The search cap before the map is loaded, and its floor afterwards.</summary>
+    public const int DefaultSearchCap = 1000;
+
+    /// <summary>The most road cells one A* search expands before it reports no path. Set once the
+    /// map is fully loaded to the number of road cells, never below <see cref="DefaultSearchCap"/>
+    /// (<see cref="FitSearchCapToRoads"/>). A search expands each cell at most once, so it can
+    /// always try every road it can reach. A fixed 1000 was too small for scenario maps: on Cedar
+    /// Rapids (1,469 road cells) one delivery needs 972 expansions. Maps with up to 1000 road
+    /// cells keep 1000, so they behave as before.</summary>
+    public int SearchCap { get; private set; } = DefaultSearchCap;
+
     void Start()
     {
         // Find references if not assigned
@@ -84,6 +96,32 @@ public class PathfindingSystem : MonoBehaviour
             Debug.LogWarning("PathVisualizer not found! Path visualization will be disabled.");
             GameLogPanel.Instance.LogError("PathVisualizer not found! Path visualization will be disabled.");
         }
+
+        StartCoroutine(FitSearchCapWhenMapLoaded());
+    }
+
+    /// <summary>Waits until the map is fully loaded, whichever it is: the scene's own layout, an
+    /// instructor map from the server, or a scenario package (which may take a while to download).
+    /// MapConfigApplier paints every road before it sets hasApplied, and no road changes after.</summary>
+    IEnumerator FitSearchCapWhenMapLoaded()
+    {
+        var applier = FindObjectOfType<MapConfigApplier>();
+        if (applier != null)
+            yield return new WaitUntil(() => applier.hasApplied);
+        FitSearchCapToRoads();
+    }
+
+    /// <summary>Sets <see cref="SearchCap"/> to the number of road cells on the loaded map.</summary>
+    public void FitSearchCapToRoads()
+    {
+        if (roadManager == null) return;
+        int roads = roadManager.GetAllRoadPositions().Count;
+        SearchCap = Mathf.Max(DefaultSearchCap, roads);
+        var applier = FindObjectOfType<MapConfigApplier>();
+        string map = applier != null && applier.ScenarioLayers != null
+            ? "scenario " + Cora.Scenario.ScenarioLoader.Id
+            : "map config " + GameConfigLoader.MapStatus;
+        Debug.Log($"[Pathfinding] search cap {SearchCap}: {roads} road cells ({map})");
     }
     
     /// <summary>
@@ -186,7 +224,7 @@ public class PathfindingSystem : MonoBehaviour
         searchedNodes[startPos] = startNode;
         
         int iterations = 0;
-        int maxIterations = 1000; // Prevent infinite loops
+        int maxIterations = SearchCap; // the road network's size on the loaded map
         
         while (openList.Count > 0 && iterations < maxIterations)
         {
@@ -574,7 +612,7 @@ public class PathfindingSystem : MonoBehaviour
         searchedNodes[startPos] = startNode;
         
         int iterations = 0;
-        int maxIterations = 1000;
+        int maxIterations = SearchCap; // the road network's size on the loaded map
         
         while (openList.Count > 0 && iterations < maxIterations)
         {

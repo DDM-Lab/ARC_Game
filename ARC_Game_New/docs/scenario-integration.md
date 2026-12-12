@@ -558,6 +558,17 @@ The owner found the community display and interaction weird. The cause: a packag
 - **Checks (2026-12-10):** compile clean. Headless (scratch only, run `cora_sim/runs/phase7/overlay_v2`, a shelter built by the probe on site 112): the overlay frame is 141 px at zoom 4 (2854 × 1440 window), 94 at 6, 91 at 8 (the floor), hidden at 9 and at the fitted view (30.7). Frames `overlay_ortho4.png` … `overlay_fit.png`. No exceptions. `overlay_v1` was with a floor of 0.5, where the text at zoom 8 was too small to read.
 - No-scenario comparison not rerun: the change is a no-op without `MapCameraController`, and the gym's build actions don't run (`ActionExecutor` is inactive), so no overlay exists in those runs anyway.
 
+**Route search covers the whole road network (2026-12-11).** `PathfindingSystem`'s two A* searches (`FindPath`, and `FindFloodAwarePath`, which deliveries, vehicles, task estimates and the gym use) gave up after a fixed 1000 expanded cells. Cedar Rapids has 1,469 road cells; replayed on every round and every pair of its 342 delivery endpoints, every reachable pair fitted, but the worst (Day 1 Round 1, site w162762079 to block group 191130006001, a 96-cell route) needed 972. Failure looks exactly like a flood blocking the route ("no route available").
+- **Rule:** once `MapConfigApplier.hasApplied` (the default layout, a remote map or a scenario; roads never change after), `PathfindingSystem.SearchCap` = the number of road cells, never below 1000 (`FitSearchCapToRoads`, logged as `[Pathfinding] search cap N: M road cells (...)`). A search expands each cell at most once, so it can always try every road it can reach. Maps with up to 1000 road cells keep 1000 (today's layout has 106 road cells, the Talos map 85), so they behave exactly as before.
+- **Cost:** counting the roads takes 0.5–1.9 ms. On Cedar Rapids, 58,311 searches took 24.6 s with the new cap and 23.8 s with 1000 (about 3% more, all from searches with no route, which now explore their whole network); the slowest search was 11.8 ms against 10.2.
+- **Checks (2026-12-11, scratch build only, probe `PathProbe.cs`):** after the map loaded, every pair of communities, motels, sites and buildings went through `FindFloodAwarePath` from the points `DeliverySystem` uses, and each result was compared with a breadth-first search over the same open roads; then one real community-to-motel delivery ran through `DeliverySystem.CreateDeliveryTask`.
+  - default layout (map URL unreachable): cap 1000, 171 of 171 pairs found, delivery done in round 1;
+  - Talos map: cap 1000, 120 of 120, delivery done in round 1;
+  - Cedar Rapids: cap 1469, 57,970 of 57,970 reachable pairs found (also with 1000 on Day 1), a 101-cell delivery done on Day 2;
+  - a test map with one 1,172-cell winding road: cap 1172, 6 of 6; with 1000, 4 of 6 reachable pairs reported no route. The vehicle got the full 1,172-cell route but can't finish it within the game: vehicles move at most one cell per frame, only while a round runs;
+  - a "comb" test map (1,449 road cells; a 115-cell route around dead-end roads that point at the motel): cap 1449, 6 of 6; with 1000, 3 of 6 reported no route. The delivery that needs every one of the 1,449 expansions (a community to the motel, 128 cells) was made and done on Day 2.
+  - No paths found where none exists, no invalid paths, no exceptions.
+
 **Left out:**
 - sites: 226 site icons still show at all zooms (the same clutter; the same rule could apply to them);
 - route previews (two places) still pan without zooming;
