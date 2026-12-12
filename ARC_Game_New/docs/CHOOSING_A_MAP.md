@@ -5,6 +5,8 @@ The game picks its map once, at start-up, from `StreamingAssets/config.json`:
 - in the Unity project: `Assets/StreamingAssets/config.json`;
 - in a build: `StreamingAssets/config.json` inside the build folder (for WebGL, `<build>/StreamingAssets/config.json`). Edit it there and reload the page; no rebuild is needed.
 
+**The committed `config.json` plays Cedar Rapids:** it sets `scenarioUrl` (see [Real-world map](#real-world-map)), so a checkout of this branch, and any build or deploy from it, shows the real-world map. Remove that line for the Talos map.
+
 ## The three maps
 
 | Map | What it is | How to choose it |

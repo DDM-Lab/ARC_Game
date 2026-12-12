@@ -31,7 +31,7 @@ Flood tiles must show depth the way the `real_flood_sim` visualizer does.
 - **Local files:**
   - This worktree is `C:\Users\Shanzhi\Documents\GitHub\ARC_Game-scenario-loader`.
   - The owner's main checkout `C:\Users\Shanzhi\Documents\GitHub\ARC_Game` is on `feature/flood-gis-tool` and holds uncommitted private flood work. Don't switch or change it.
-  - The local `config.json` line `"scenarioUrl": "Scenarios/cedar-rapids-2008.scenario.json"` is for testing only. Never commit it.
+  - At the owner's request (2026-12-11) the committed `config.json` sets `"scenarioUrl": "Scenarios/cedar-rapids-2008.scenario.json"`, so anyone on this branch plays Cedar Rapids by default. A build or deploy from this branch plays it too. Remove the line for the Talos map, and strip it from the build copy for the no-scenario comparison (see "Phase 2 baseline").
 
 ## Phases
 
