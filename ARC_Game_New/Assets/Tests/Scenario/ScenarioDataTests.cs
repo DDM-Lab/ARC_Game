@@ -190,7 +190,7 @@ namespace Cora.Scenario.Tests
             Assert.IsNull(ScenarioData.Parse("{}", out error)); StringAssert.Contains("schemaVersion", error);
         }
 
-        // ── The real Cedar Rapids package (local only, never committed) ───────
+        // ── The real Cedar Rapids package (committed since 2026-12-11) ────────
 
         internal const string CedarRelativePath = "Scenarios/cedar-rapids-2008.scenario.json";
 
@@ -201,7 +201,7 @@ namespace Cora.Scenario.Tests
         {
             if (!File.Exists(CedarPath()))
                 Assert.Ignore("Copy cedar-rapids-2008.scenario.json from real_flood_sim into "
-                    + "Assets/StreamingAssets/Scenarios/ (git-ignored) to run this test.");
+                    + "Assets/StreamingAssets/Scenarios/ to run this test.");
         }
 
         [Test]

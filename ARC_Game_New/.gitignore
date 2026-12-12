@@ -154,6 +154,8 @@ plugins/*/
 data/
 rhea_pull_20260911/
 
-# Scenario packages from real_flood_sim are private data: keep them on this machine only
-/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/
-/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios.meta
+# Scenario packages: only the Cedar Rapids package is shared. Its baked photo folder (*.basemap/,
+# Linn County imagery, not for resale) and any other package stay on this machine.
+/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/*
+!/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.scenario.json
+!/[Aa]ssets/[Ss]treaming[Aa]ssets/[Ss]cenarios/cedar-rapids-2008.scenario.json.meta
