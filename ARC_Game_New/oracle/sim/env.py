@@ -112,9 +112,11 @@ class SimEnv:
         self.last_choice_error = None if ok else "refused by the surrogate (no route, room, stock or task)"
         return ok                     # like GameEnv: the state is re-read when the step ends
 
-    def step(self, action):
-        """Run the given menu actions in order (stopping at the first one refused), then advance
-        to the next decision point -- GameEnv.step's contract."""
+    def step(self, action, stop_on_refusal: bool = True):
+        """Run the given menu actions in order, then advance to the next decision point --
+        GameEnv.step's contract. By default the first refused action stops the rest (the contract
+        search plans and parity fixtures were recorded under); stop_on_refusal=False runs every
+        action and reports each one's result, as cora.executor asks for."""
         self.current_step += 1
         parts = action if isinstance(action, (list, tuple)) else \
             [p for p in str(action or "").split(",") if p.strip()]
@@ -124,9 +126,10 @@ class SimEnv:
             ok = bool(S.apply_menu_action(self.world, a))
             results.append({"type": "action_result", "success": ok,
                             "error": "" if ok else "refused by the surrogate"})
-            if not ok:
+            if ok:
+                executed.append(a)
+            elif stop_on_refusal:
                 break
-            executed.append(a)
         S.step(self.world)
         self._read_state()
         if self.skip_end_of_day and at_end_of_day(self.game_state):

@@ -108,7 +108,9 @@ def capture(seed: int, plan, out_dir: str, port: int, source: str, max_steps: in
         env.close()
     json.dump(trace, open(out, "w"))
     json.dump({"buildGUID": consts.get("buildGUID"), "seed": seed, "decisions": d, "stops": len(trace),
-               "source": source}, open(out.replace(".json", ".meta.json"), "w"))
+               "source": source,
+               # cora.executor since v7.1 runs every call of a turn past a refusal (parity reads it)
+               "stop_on_refusal": False}, open(out.replace(".json", ".meta.json"), "w"))
     print(f"wrote {out} ({d} decisions, {len(trace)} Unity stops)")
     return out
 

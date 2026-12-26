@@ -4,7 +4,7 @@ import gzip
 import json
 import os
 
-from cora import prompts
+from cora import executor, prompts
 from cora.observation import ObsConfig, observe, user_message
 from cora.tools import openai_tools
 from rl import CoraEnv, CoraEnvConfig
@@ -36,7 +36,7 @@ class FakeGame:
         self.sent.append(("choice", task_id, choice_id))
         return True
 
-    def step(self, action):
+    def step(self, action, stop_on_refusal=True):
         self.sent.append(("step", action))
         self.i += 1
         done = self.i == len(ROWS) - 1
@@ -70,7 +70,9 @@ def test_reset_and_step_follow_the_turn_contract():
     assert info["prompt_sha"] == env.prompt_sha
     user2, reward, term, trunc, info = env.step([("hire", {"kind": "untrained", "count": 2}),
                                                  ("nonsense", {})])
-    assert user2 == user_message(env.observation) and reward == 0.25
+    # v7.1: the next message opens with which calls did not run, then the observation
+    assert user2 == executor.feedback_text(info["call_results"]) + "\n\n" + user_message(env.observation)
+    assert user2.startswith("Last turn: 1 of 2 of your calls ran.") and reward == 0.25
     statuses = [c["status"] for c in info["calls"]]
     assert statuses == ["executed", "invalid"] and info["malformed"]
     assert env.game.sent[-1][0] == "step"

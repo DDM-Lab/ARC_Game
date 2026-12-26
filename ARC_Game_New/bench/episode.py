@@ -46,6 +46,10 @@ class RunConfig:
     log_dir: Optional[str] = None
     backend: str = "unity"              # unity | sim (the surrogate; rl.cora_env.CoraEnvConfig.backend)
     briefing_dir: Optional[str] = None  # images pinned after the system prompt (tutorial-images arm)
+    # v7.1 harness fixes (False / 0 reproduce the pre-v7.1 harness):
+    call_feedback: bool = True          # next user message says which calls did not run, and why
+    retries: int = 1                    # re-asks per decision when an LLM reply is cut off or has
+                                        # calls that cannot run as written (never for game refusals)
 
 
 _BRIEFING = {}
@@ -63,6 +67,20 @@ def _briefing(image_dir):
 
 # Category names for the per-round action mix (actCats); the analysis and plotting scripts read these.
 _ACTION_CATEGORY = TOOL_ACTION_TYPE
+
+
+def _retry_note(cut, problems) -> str:
+    """What the model is told when its reply is sent back (bench.episode retries)."""
+    if cut:
+        return ("Your previous reply was cut off at the token limit before it made any tool call. "
+                "Reply more briefly and make this turn's tool calls.")
+    lines = ["Your previous reply had calls that cannot run as written:"]
+    for r in problems:
+        args = json.dumps(r.args, sort_keys=True) if r.args else ""
+        lines.append(f"- {r.tool or '?'}({args}): {r.reason or 'invalid'}")
+    lines.append("Send this turn's complete set of tool calls again, corrected. Only the calls in "
+                 "your new reply will run.")
+    return "\n".join(lines)
 
 
 def _round_record(rnd, reward, total, info, call_results, state, raw, dec, parsed_ok, rtrace, rtok):
@@ -140,7 +158,8 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
         map_config=cfg.map_config, port=port, unity_log=ulog,
         frame_capture="step" if real_img else "off", backend=cfg.backend,
         frame_dir=os.environ.get("ARC_FRAME_DIR", "render_frames_bench") if real_img else None,
-        obs_overrides=dict(cfg.obs_overrides or {})))
+        obs_overrides=dict(cfg.obs_overrides or {}),
+        call_feedback=cfg.call_feedback))
     # Static tile lattice for synthetic rendering (loaded once per episode).
     grid = MAP_GRID_JSON if (use_image and image_mode == "synthetic") else None
     tmp_png = None
@@ -188,6 +207,9 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
            "decision_schema": cfg.decision_schema if policy == "decision" else None,
            "temperature": temperature,           # requested experimental level
            "temperature_sent": eff_temp,         # actually sent (Anthropic clamped to <=1.0)
+           # v7.1 harness: refused calls no longer stop the turn; these two are the knobs.
+           "harness": "v7.1", "call_feedback": cfg.call_feedback,
+           "retries": cfg.retries if policy == "llm" else 0,
            "system_prompt": _sys_text}
     try:
         user_text, _ = cenv.reset()
@@ -198,6 +220,7 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
         rec["scenario"] = (env.game_state or {}).get("scenario")
         total = 0.0
         actions_requested = actions_executed = action_failures = invalid_calls = 0
+        retried_turns = truncated_turns = 0
         min_budget = float("inf")
         built = hired = False
         # Append-only context buffer for history-carrying play (K>1): holds prior (state, action)
@@ -236,9 +259,23 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
                     rec["images_attached" if img_b64 else "images_missing"] = \
                         rec.get("images_attached" if img_b64 else "images_missing", 0) + 1
                 try:
-                    dec, raw, rtrace, rtok, parsed_ok = ask_tools(
-                        client, model, cenv.system_prompt, cenv.tools, user_text, img_b64, eff_temp,
-                        cmd_history, cfg.local, prefix=_briefing(cfg.briefing_dir))
+                    # Ask; if the reply was cut off by the token cap, or has calls that cannot run
+                    # as written (unknown tool, bad arguments, nothing on this turn's menu), say so
+                    # and ask again, up to cfg.retries times. The last reply is played as it is.
+                    hist_len = len(cmd_history) if cmd_history is not None else 0
+                    ask_text = user_text
+                    for attempt in range(max(0, cfg.retries) + 1):
+                        dec, raw, rtrace, rtok, parsed_ok = ask_tools(
+                            client, model, cenv.system_prompt, cenv.tools, ask_text, img_b64, eff_temp,
+                            cmd_history, cfg.local, prefix=_briefing(cfg.briefing_dir))
+                        cut = bool(dec.get("truncated")) and not dec["tool_calls"]
+                        problems = [] if cut else cenv.check(dec["tool_calls"])
+                        if not (cut or problems) or attempt >= cfg.retries:
+                            break
+                        if cmd_history is not None:
+                            del cmd_history[hist_len:]      # the retry replaces this attempt
+                        ask_text = user_text + "\n\n" + _retry_note(cut, problems)
+                    dec["attempts"] = attempt + 1
                     # Slide the window: ask_tools just appended this turn's messages; keep only the last
                     # K-1 prior turns so the cached prefix stays bounded (K=32 keeps the whole episode).
                     # Trim on TURN boundaries, not raw message count. Since the tool-call
@@ -281,6 +318,11 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
                                                dec, parsed_ok, rtrace, rtok))
             # Seconds this decision spent choosing (model / policy) and in the game (step + round).
             rec["rounds"][-1]["policy_s"] = round(policy_s, 3)
+            if policy == "llm":
+                rec["rounds"][-1]["attempts"] = dec.get("attempts", 1)
+                rec["rounds"][-1]["truncated"] = bool(dec.get("truncated")) and not dec["tool_calls"]
+                retried_turns += dec.get("attempts", 1) > 1
+                truncated_turns += rec["rounds"][-1]["truncated"]
             rec["rounds"][-1]["env_s"] = round(info.get("env_s", 0.0), 3)
             if term or trunc:
                 rec["terminated"] = bool(term)
@@ -299,6 +341,9 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
             "foodResolved": fr, "lodgingResolved": lr,
             "actionsRequested": actions_requested, "actionsExecuted": actions_executed,
             "actionFailures": action_failures, "invalidCalls": invalid_calls,
+            # Decisions re-asked at least once, and decisions whose final reply was still cut off
+            # by the token cap (played as no calls, but a harness failure, not a choice).
+            "retriedTurns": retried_turns, "truncatedTurns": truncated_turns,
             "minBudget": None if min_budget == float("inf") else min_budget,
             "wentNegative": (min_budget < 0) if min_budget != float("inf") else None,
             "everBuilt": built, "everHired": hired,

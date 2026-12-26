@@ -67,6 +67,10 @@ class CoraEnvConfig:
     frame_dir: Optional[str] = None
     frame_resolution: tuple = (1280, 720)  # 640x360 left site numbers and labels unreadable (2026-11-18)
     obs_overrides: dict = field(default_factory=dict)   # ObsConfig fields that beat the pack (ablations)
+    # v7.1: the next user message opens with how the last turn's calls went (which did not run,
+    # and why). Before v7.1 the policy was never told; False reproduces that. With the human-parity
+    # observation (v8) the observation's own `last turn:` line carries this, so no second note.
+    call_feedback: bool = True
 
 
 class CoraEnv:
@@ -105,14 +109,23 @@ class CoraEnv:
         self.previous_observation: Optional[dict] = None
 
     # ── the turn ──
-    def _observe(self, calls=None) -> str:
+    def _observe(self, results=None) -> str:
+        calls = [r.as_dict() for r in results] if results is not None else None
         self.previous_observation, self.observation = self.observation, \
             observe(self.game.game_state, self.game.get_valid_actions(), self.obs_config)
         if self.obs_config.human_parity and calls is not None:
             self.observation["lastTurn"] = calls
         # A delta is only readable when the previous turn is in the policy's view.
         prev = self.previous_observation if self.config.history > 1 else None
-        return user_message(self.observation, self.config.obs_encoding, prev)
+        text = user_message(self.observation, self.config.obs_encoding, prev)
+        note = (executor.feedback_text(results)
+                if (results and self.config.call_feedback and not self.obs_config.human_parity) else "")
+        return f"{note}\n\n{text}" if note else text
+
+    def check(self, tool_calls) -> list:
+        """The calls that cannot run as written (format and validation errors), without acting:
+        a policy may fix and resend them before step(). See executor.check_calls."""
+        return executor.check_calls(tool_calls or [], self.game)
 
     def reset(self, seed: Optional[int] = None) -> tuple:
         """Start a game: (the first user message, info with the scenario the game reports)."""
@@ -157,7 +170,7 @@ class CoraEnv:
         env_s = time.time() - t0
         info = dict(info, call_results=results, calls=[r.as_dict() for r in results],
                     malformed=any(r.malformed for r in results), env_s=env_s)
-        return self._observe(info["calls"]), reward, terminated, truncated, info
+        return self._observe(results), reward, terminated, truncated, info
 
     def close(self):
         if self.game is not None:
