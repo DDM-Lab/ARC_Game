@@ -1,7 +1,9 @@
 """The LLM policy: one model call per decision — system prompt, tool schema, observation.
 
-The model may reason, then emits tool calls (game actions only); cora.executor runs them and the
-tools return nothing to the model. Reasoning traces are captured for the record.
+The model may reason, then emits tool calls (game actions only); cora.executor runs them. The tools
+return nothing during the turn; since v7.1 the next turn's user message says which calls did not
+run, and bench.episode retries a reply that is cut off or has calls that cannot run as written.
+Reasoning traces are captured for the record.
 """
 from __future__ import annotations
 
@@ -104,9 +106,12 @@ def ask_tools(client, model, system_text, tools, user_text, image_b64=None, temp
     # One reply per decision, or up to local.tool_rounds for a sequential tool caller: each
     # call is acknowledged as queued and the model may add more; all of them run at turn end.
     turn, contents, raw_tcs, traces, rtok = [], [], [], [], None
+    cut = False
     for k in range(max(1, local.tool_rounds)):
         r = create()
         m = r.choices[0].message
+        # A reply that hit the token cap ("length") is cut off, not a choice to do nothing.
+        cut = cut or getattr(r.choices[0], "finish_reason", None) == "length"
         tcs = getattr(m, "tool_calls", None) or []
         for tc in tcs:
             # vLLM's harmony parser (gpt-oss) sometimes keeps the channel header in the name:
@@ -153,8 +158,9 @@ def ask_tools(client, model, system_text, tools, user_text, image_b64=None, temp
     mr = re.search(r"REASONING:\s*(.+)", content or "")
     if mr:
         reason = mr.group(1).splitlines()[0].strip()
-    # Run by executor.execute_turn in the round loop; nothing is returned to the model.
-    # Zero calls is a deliberate no-op, not a failure.
-    dec = {"tool_calls": list(raw_tcs), "reasoning": reason}
+    # Run by executor.execute_turn in the round loop. Zero calls from a complete reply is a
+    # deliberate no-op; "truncated" marks a reply the token cap cut off, which the episode loop
+    # retries and records instead of counting as a choice.
+    dec = {"tool_calls": list(raw_tcs), "reasoning": reason, "truncated": cut}
     rtrace = "\n".join(traces) if traces else None
     return dec, content, rtrace, rtok, None

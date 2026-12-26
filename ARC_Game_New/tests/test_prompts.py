@@ -21,6 +21,10 @@ PINNED = {
     ("minimal_v7", False, "hermes"): "fb7ba002622b",
     ("minimal_v7", True, "typed"): "5d5baf8a76f6",
     ("minimal_v7", True, "hermes"): "cf09013159c5",
+    ("minimal_v7_1", False, "typed"): "cf29cae718c4",   # harness v7.1 (four scored satisfaction parts, call feedback)
+    ("minimal_v7_1", False, "hermes"): "57a3b91d095a",
+    ("minimal_v7_1", True, "typed"): "2a9c8c7bc2c8",
+    ("minimal_v7_1", True, "hermes"): "eda1cf068a47",
 }
 
 # What the benchmark and RL get when they name no pack. Changing it is a decision, not a refactor:
@@ -37,6 +41,12 @@ def test_default_pack_is_the_benchmark_prompt():
 @pytest.mark.parametrize("pack,manual,wire", sorted(PINNED))
 def test_pack_renders_pinned_prompt(pack, manual, wire):
     assert prompt_sha(system_prompt(pack, manual_transfers=manual, wire_format=wire)) == PINNED[(pack, manual, wire)]
+
+
+def test_v7_1_scores_four_satisfaction_parts_and_promises_feedback():
+    text = system_prompt("minimal_v7_1")
+    assert "Satisfaction is four parts" in text and "    waste       =" not in text
+    assert "silently dropped" not in text and '"Last turn:"' in text
 
 
 def test_packs_listed_and_v6_1_marks_unavailable_choices():

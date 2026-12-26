@@ -51,6 +51,8 @@ def make_fixture(capture_json: str) -> dict:
                       for s in trace],
             "rng": [rng.get(i + 1) for i in range(len(trace))],
             "expected": [project_unity(s["after"]) for s in trace],
+            # Captures from before v7.1 have no flag: they ran each turn up to the first refusal.
+            "stop_on_refusal": meta.get("stop_on_refusal", True),
             **_recorded_calls(trace)}
 
 
@@ -127,7 +129,9 @@ def check_calls(fixture: dict) -> list:
     env = SimEnv(seed=fixture["seed"], max_episode_steps=DECISIONS + 4, manual_transfers=False)
     env.reset()
     for d, (turn, want) in enumerate(zip(fixture["calls"], fixture["outcomes"])):
-        res, (_, _, term, trunc, _) = executor.execute_turn(env, [tuple(c) for c in turn])
+        # Fixtures captured before v7.1 ran each turn only up to the first refused call.
+        res, (_, _, term, trunc, _) = executor.execute_turn(
+            env, [tuple(c) for c in turn], stop_on_refusal=fixture.get("stop_on_refusal", True))
         got = [[r.tool, r.args, r.status] for r in res]
         if _keyed(got) != _keyed(want):
             return [(d, [f"{w[0]} {w[1]}: Unity {w[2]}, port {g[2]}"

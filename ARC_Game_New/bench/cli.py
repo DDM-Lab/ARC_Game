@@ -66,6 +66,13 @@ def parse_args(argv=None):
                     help="keep the finished games already in <out>/episodes.jsonl and play only the rest "
                          "(a game that ended in an error is played again)")
     ap.add_argument("--validate", action="store_true")
+    # v7.1 harness fixes (--no-feedback --retries 0 reproduce the pre-v7.1 harness, except that a
+    # refused call no longer stops the rest of the turn)
+    ap.add_argument("--no-feedback", dest="feedback", action="store_false",
+                    help="don't tell the model which of its last turn's calls did not run")
+    ap.add_argument("--retries", type=int, default=1,
+                    help="re-asks per decision when an LLM reply is cut off or has calls that cannot "
+                         "run as written (default 1; game refusals are never retried)")
     # prompt and observation
     ap.add_argument("--prompt", default=cora_prompts.DEFAULT_PACK,
                     help="prompt pack: a name in prompts/ (" + ", ".join(cora_prompts.list_packs())
@@ -173,7 +180,7 @@ def main(argv=None):
                     prompt=args.prompt, ablation=args.ablate, show_impacts=args.impacts,
                     manual_transfers=args.transfers == "manual", obs_encoding=args.obs_encoding,
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
-                    local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config, log_dir=str(ulog_dir),
+                    local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, call_feedback=args.feedback, retries=args.retries, map_config=args.map_config, log_dir=str(ulog_dir),
                     backend=args.env)
     port_pool = queue.Queue()
     for w in range(args.workers):
