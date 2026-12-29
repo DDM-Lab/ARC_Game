@@ -29,7 +29,8 @@ PINNED = {
 
 # What the benchmark and RL get when they name no pack. Changing it is a decision, not a refactor:
 # every comparison between RL and benchmark numbers assumes both ran this prompt.
-BENCHMARK_PROMPT_SHA = "6992cc02aa02"
+# bench-v7.1 (Dec 2026): minimal_v7_1. The Oct 2026 benchmark default was minimal_v7, 6992cc02aa02.
+BENCHMARK_PROMPT_SHA = "cf29cae718c4"
 
 
 def test_default_pack_is_the_benchmark_prompt():

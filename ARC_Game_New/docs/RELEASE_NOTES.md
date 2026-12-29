@@ -1,3 +1,28 @@
+# bench-v7.1 (Dec 2026): the benchmark frozen for the ICML 2027 runs
+
+Same game rules (study 1.0.2) and score as below; what changed is how the harness treats calls
+and what the prompt says.
+
+- **Harness v7.1** (`cora.executor`, `bench`): every call of a turn runs, also after one is
+  refused (before, a refused `train` call silently cancelled every later train and staff call
+  in that turn); the next user message starts with `Last turn:`, saying which calls did not run
+  and why (`--no-feedback` turns it off); a reply with no parseable call is retried
+  (`--retries`, default 1) and a reply cut off at the token limit is recorded as truncated, not
+  as a deliberate "do nothing". Episode records carry `harness: "v7.1"`, `call_feedback`,
+  and `retriedTurns` / `truncatedTurns` / `invalidCalls` in the summary.
+- **Default prompt `minimal_v7_1`** (`cora.prompts.DEFAULT_PACK`, `prompt_sha cf29cae718c4`
+  task_only/typed): `minimal_v7` with satisfaction described as the four parts the score counts
+  (waste is reported, not scored) and the `Last turn:` feedback explained. RL launchers inherit
+  the default too; pass `minimal_v7` to reproduce the Oct 2026 runs.
+- **Unity build: gym timestep 0.2 s.** The Linux headless build to use is the one built Oct 16
+  from 82b3ffef (`GlobalClock`: 0.2 s default, `-gymFixedDelta` override); the Unity sources are
+  unchanged from there to this tag. Earlier Linux builds (e.g. Oct 13) run at a fixed 0.3 s and
+  do not match the surrogate's 0.2 s default. With the 0.2 s build the surrogate is exact:
+  rules + 15% exploration games on seeds 8101-8103 match Unity at every stop and call by call
+  (`tests/fixtures/sim_parity_dt02`, checked at 0.2 s by `tests/test_surrogate_parity_dt02.py`;
+  the older fixtures stay at 0.3 s via `tests/conftest.py`), and rules on seeds 7000-7003 score
+  the same on Unity and the surrogate.
+
 # CORA release notes — study rules 1.0.2
 
 This release brings the game, the LLM officers, the benchmark, the search agents and the RL
