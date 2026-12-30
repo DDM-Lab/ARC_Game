@@ -22,6 +22,14 @@ import sys
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _no_waste_term(monkeypatch):
+    """Exports are compared with headless Unity captures; headless Unity never runs the GUI's
+    end-of-day report, so it never adds the waste term."""
+    import oracle.sim.report as report
+    monkeypatch.setattr(report, "SCORE_WASTE", False)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARITY = os.path.join(HERE, "fixtures", "sim_parity")
 ENV = os.path.join(HERE, "fixtures", "sim_env")

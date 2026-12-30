@@ -145,15 +145,12 @@ def rules_calls(env, rnd=0, rounds_total=DECISIONS, cfg=None):
                  if s.get("isAvailable")]
         comm = [c.get("position") for c in by_type("Community") if c.get("position")]
         sites.sort(key=lambda s: min((_dist(s.get("position"), p) for p in comm), default=0.0))
-        cost = float((gs.get("constructionState") or {}).get("buildingConstructionCost") or 0)
-        budget = float((gs.get("satisfactionAndBudget") or {}).get("budget") or 0)
         for btype in ("Kitchen", "CaseworkSite", "Shelter"):
             for _ in range(max(0, want[btype] - len(by_type(btype)))):
-                if not sites or budget < cost:
+                if not sites:                  # the game allows debt; a budget gate here cost 0.25 (study rules)
                     break
                 site = sites.pop(0)
                 builds.append(btype)
-                budget -= cost
                 calls.append(("build", {"type": _BUILD_TYPE[btype], "site_id": int(site["siteId"])}))
 
     # ── staffing and hiring ──

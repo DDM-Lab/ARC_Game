@@ -8,12 +8,16 @@ component of the score as its counters move and pushes the CHANGE into the live 
     efficiency   += d(C_x * 0.25 * 1000)  for x in food, lodging, worker, casework
 
 so the live values are the components as they were last applied (1.0.2 removed the flat
-satisfaction bonuses and penalties that used to move them directly). S_Waste is computed but only the
-daily report UI applies it, which the headless game never shows. Report.reward_metrics() exports
+satisfaction bonuses and penalties that used to move them directly). S_Waste (x 0.2 x 1000) is applied
+only by the GUI's end-of-day report (DailyReportUI: "waste + reconciliation"), which the headless game
+never shows; day_report() applies it here at the same point, so the surrogate scores what players are
+scored on. CORA_SCORE_WASTE=0 turns it off (headless-Unity parity checks). Report.reward_metrics() exports
 the same fields RewardMetricsTracker does, so cora.scoring scores the surrogate with the code it
 scores Unity with.
 """
 from __future__ import annotations
+
+import os
 
 from .rng import f32
 
@@ -25,7 +29,8 @@ SCORE_SCALE = 1000.0
 SAT_W = f32(0.2)
 EFF_W = f32(0.25)                  # four cost-efficiency subscores (1.0.2)
 
-_SAT = ("food", "lodging", "worker", "casework")
+_SAT = ("food", "lodging", "worker", "casework", "waste")
+SCORE_WASTE = os.environ.get("CORA_SCORE_WASTE", "1") != "0"
 _EFF = ("food", "lodging", "worker", "casework")
 
 
@@ -112,7 +117,7 @@ class Report:
     def _apply(self, econ, part, sat=True):
         if sat:
             new = {"food": self.s_food, "lodging": self.s_lodging, "worker": self.s_worker,
-                   "casework": self.s_casework}[part]()
+                   "casework": self.s_casework, "waste": self.s_waste}[part]()
             new = f32(new * SAT_W * SCORE_SCALE)
             delta = f32(new - self.applied_sat[part])
             if abs(delta) >= 0.001:
@@ -125,6 +130,12 @@ class Report:
             if abs(delta) >= 0.001:
                 self.applied_eff[part] = new
                 econ.efficiency = f32(econ.efficiency + delta)
+
+    def day_report(self, econ):
+        """DailyReportUI.GenerateDailyReport at the end of each day: satisfaction is reconciled to
+        the fresh total, which adds the food-waste term."""
+        if SCORE_WASTE:
+            self._apply(econ, "waste")
 
     # ── the events that feed it ──
     def food(self, econ, consumed=0, needed=0):

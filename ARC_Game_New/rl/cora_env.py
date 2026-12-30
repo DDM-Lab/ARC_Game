@@ -33,7 +33,7 @@ from __future__ import annotations
 import random
 import time
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields, replace
 from typing import Optional
 
 from cora import executor
@@ -65,6 +65,8 @@ class CoraEnvConfig:
     unity_log: Optional[str] = None
     frame_capture: str = "off"            # real camera frames (render build): off | step | game_time
     frame_dir: Optional[str] = None
+    frame_resolution: tuple = (1280, 720)  # 640x360 left site numbers and labels unreadable (2026-11-18)
+    obs_overrides: dict = field(default_factory=dict)   # ObsConfig fields that beat the pack (ablations)
 
 
 class CoraEnv:
@@ -72,21 +74,32 @@ class CoraEnv:
         self.config = c = config
         pack = cora_prompts.load_pack(c.prompt)
         self.pack_name = pack.name
-        self.system_prompt = cora_prompts.render(pack, manual_transfers=c.manual_transfers,
-                                                 image_mode=c.image_mode)
+        # The pack declares the observation features its text relies on (minimal_v6_1: marked
+        # choices; minimal_v8: the human view). A pack setting wins over the run's default; an
+        # explicit obs_overrides entry (an ablation) wins over the pack.
+        po = pack.observation
+        obs = ObsConfig(show_impacts=bool(po.get("show_impacts", c.show_impacts)),
+                        mark_unavailable_choices=bool(po.get("mark_unavailable_choices")),
+                        casework_room_mark=bool(po.get("casework_room_mark", True)),
+                        info_only_tasks=bool(po.get("info_only_tasks", c.info_only_tasks)),
+                        human_parity=bool(po.get("human_parity")),
+                        text_map=bool(po.get("text_map", True)),
+                        morning_report=bool(po.get("morning_report", True)),
+                        text_state=bool(po.get("text_state", True)))
+        unknown = set(c.obs_overrides) - {f.name for f in fields(ObsConfig)}
+        if unknown:
+            raise ValueError(f"unknown observation setting(s): {sorted(unknown)}")
+        self.obs_config = replace(obs, **c.obs_overrides)
+        self.system_prompt = cora_prompts.render(
+            pack, manual_transfers=c.manual_transfers, image_mode=c.image_mode,
+            obs_flags={"text_map": self.obs_config.text_map,
+                       "morning_report": self.obs_config.morning_report,
+                       "text_state": self.obs_config.text_state})
         if c.ablation:
             from cora.prompt_ablation import ablate
             self.system_prompt = ablate(self.system_prompt, c.ablation)
         self.prompt_sha = cora_prompts.prompt_sha(self.system_prompt)
         self.tools = openai_tools(manual_transfers=c.manual_transfers)
-        # The pack declares the observation features its text relies on (minimal_v6_1: marked
-        # choices; minimal_v8: the human view). A pack setting wins over the run's default.
-        po = pack.observation
-        self.obs_config = ObsConfig(show_impacts=bool(po.get("show_impacts", c.show_impacts)),
-                                    mark_unavailable_choices=bool(po.get("mark_unavailable_choices")),
-                                    casework_room_mark=bool(po.get("casework_room_mark", True)),
-                                    info_only_tasks=bool(po.get("info_only_tasks", c.info_only_tasks)),
-                                    human_parity=bool(po.get("human_parity")))
         self.game: Optional[GameEnv] = None           # the Unity game, launched by the first reset()
         self.observation: Optional[dict] = None       # this decision's observation dict
         self.previous_observation: Optional[dict] = None
@@ -121,6 +134,7 @@ class CoraEnv:
                                 map_config=c.map_config, param_config=c.param_config,
                                 unity_log_path=c.unity_log, manual_transfers=c.manual_transfers,
                                 frame_capture=c.frame_capture, frame_dir=c.frame_dir,
+                                frame_resolution=tuple(c.frame_resolution),
                                 skip_end_of_day=c.skip_end_of_day)
         self.observation = None
         if c.backend == "sim" and seed is None and c.seed is None:

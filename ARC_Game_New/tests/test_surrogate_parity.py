@@ -17,6 +17,14 @@ import pytest
 
 from oracle.sim.parity import check, check_calls
 
+
+@pytest.fixture(autouse=True)
+def _no_waste_term(monkeypatch):
+    """The fixtures are headless Unity captures, and headless Unity never runs the GUI's end-of-day
+    report, so it never adds the waste term. Compare without it."""
+    import oracle.sim.report as report
+    monkeypatch.setattr(report, "SCORE_WASTE", False)
+
 FIXTURES = sorted(glob.glob(os.path.join(os.path.dirname(__file__), "fixtures", "sim_parity", "*.json.gz")))
 
 

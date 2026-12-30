@@ -86,6 +86,9 @@ def parse_args(argv=None):
                     help="turns the model sees including the current one; 1 = stateless")
     ap.add_argument("--image_mode", choices=["none", "synthetic", "real"], default="none",
                     help="decision-time image: synthetic dashboard, or a real frame (render build)")
+    ap.add_argument("--obs", action="append", default=[], metavar="SETTING=on|off",
+                    help="observation setting that beats the prompt pack, e.g. --obs text_map=off "
+                         "--obs morning_report=off (cora.observation.ObsConfig; repeatable)")
     ap.add_argument("--transfers", choices=["manual", "task_only"], default="task_only",
                     help="task_only (default) = transfers only through task choices, as in the GUI; "
                          "manual = standalone transfer tool as well")
@@ -138,6 +141,17 @@ def _client(args):
     return client_for(Provider.cmu_gateway, api_key)
 
 
+def _obs_overrides(items):
+    """--obs SETTING=on|off -> {setting: bool}."""
+    out = {}
+    for item in items:
+        key, _, val = item.partition("=")
+        if val not in ("on", "off"):
+            raise SystemExit(f"--obs {item!r}: expected SETTING=on or SETTING=off")
+        out[key.strip()] = val == "on"
+    return out
+
+
 def _wandb_condition(args):
     """The experiment cell, so each cell is its own WandB run group."""
     return (f"img-{args.image_mode}_tools"
@@ -148,6 +162,7 @@ def _wandb_condition(args):
             + f"_prompt-{os.path.splitext(os.path.basename(args.prompt))[0]}"
             + (f"_ablate-{args.ablate}" if args.ablate else "")
             + ("" if args.obs_encoding == "json" else f"_obs-{args.obs_encoding}")
+            + "".join(f"_{s}" for s in args.obs)
             + ("" if args.history == 1 else f"_k{args.history}")
             + ("" if args.temperature is None else f"_temp-{args.temperature}"))
 
@@ -179,7 +194,7 @@ def main(argv=None):
                     manual_transfers=args.transfers == "manual", obs_encoding=args.obs_encoding,
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
                     local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config, log_dir=str(ulog_dir),
-                    backend=args.env)
+                    backend=args.env, obs_overrides=_obs_overrides(args.obs))
     port_pool = queue.Queue()
     for w in range(args.workers):
         port_pool.put(args.base_port + w)

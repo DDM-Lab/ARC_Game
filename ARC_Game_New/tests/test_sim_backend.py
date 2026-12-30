@@ -32,9 +32,15 @@ def test_sim_backend_plays_the_surrogate():
         if term or trunc:
             break
     assert term
-    # The benchmark's rules arm on Unity scored 1.5619 on seed 7000 (bench_v7/rules_episodes.jsonl).
+    # The rules arm on Unity scored 1.5070 on seed 7000 (2026-11-19 headless build, default rules).
+    # It was 1.5619 before relocation choices were marked with the panel's whole-group check: the
+    # rules policy then picked shelter relocations the game refuses.
     assert total == pytest.approx(_sim_rules_score(7000), abs=1e-6)
-    assert total == pytest.approx(1.5619, abs=1e-4)
+    # 2026-12-21: the rules arm lost its budget gate (the game allows debt) and the score gained the
+    # GUI's end-of-day waste term: 1.5120 without waste (CORA_SCORE_WASTE=0), 1.6688 with it. Sim only;
+    # not yet re-checked on a Unity build.
+    from oracle.sim.report import SCORE_WASTE
+    assert total == pytest.approx(1.6688 if SCORE_WASTE else 1.5120, abs=1e-4)
     cenv.close()
 
 

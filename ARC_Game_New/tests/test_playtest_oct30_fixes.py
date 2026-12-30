@@ -219,7 +219,8 @@ def _food_tasks_state(sess, officer):
     gs = dict(sess._latest_game_state)
     gs["allActiveTasks"] = [
         {"taskId": 21, "stableTaskId": "Shelter_FoodRequest_First", "taskType": "Demand",
-         "taskTitle": "Shelter Bravo Food Request", "roundsRemaining": 0,
+         # 1 = its last round (the game expires a task on the advance that takes it to 0)
+         "taskTitle": "Shelter Bravo Food Request", "roundsRemaining": 1,
          "choices": [
              {"choiceId": 0, "choiceText": "Fulfill 100 food packs from Kitchen Alpha",
               "feasible": True, "impacts": []},

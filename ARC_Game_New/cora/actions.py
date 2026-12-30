@@ -86,10 +86,15 @@ def assignment_action(building_name: str, quantity: int, worker_type: str | None
 
 
 def site_label(site_id) -> str:
-    """What a person calls an open site: the number shown over it on the map ("Abandoned Site 5").
-    The game's own name (AbandonedSite_5) stays in the action itself; this is for text people and
-    officers read."""
-    return f"Abandoned Site {site_id}"
+    """What a person calls a site: its map label ("Site 5"), the same text BuildingUIOverlay.FormatSiteId
+    draws over it. The game's own name (AbandonedSite_5) stays in the action itself; this is for text
+    people and officers read."""
+    return f"Site {site_id}"
+
+
+def building_label(building_type) -> str:
+    """A building type as the player's screen names it (the enum spells it "CaseworkSite")."""
+    return "Casework Site" if building_type == "CaseworkSite" else str(building_type)
 
 
 def _construction(gs):

@@ -35,6 +35,7 @@ class RunConfig:
     obs_encoding: str = "compact"       # json | compact | delta
     history: int = 1                    # turns the model sees, including the current one
     image_mode: str = "none"            # none | synthetic | real
+    obs_overrides: Optional[dict] = None  # ObsConfig settings that beat the prompt pack (ablations)
     temperature: Optional[float] = None
     local: Optional[LocalOptions] = None
     decision_rules: bool = True         # decision models get the system prompt as rules in the state
@@ -124,7 +125,8 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
         seed=seed,
         map_config=cfg.map_config, port=port, unity_log=ulog,
         frame_capture="step" if real_img else "off", backend=cfg.backend,
-        frame_dir=os.environ.get("ARC_FRAME_DIR", "render_frames_bench") if real_img else None))
+        frame_dir=os.environ.get("ARC_FRAME_DIR", "render_frames_bench") if real_img else None,
+        obs_overrides=dict(cfg.obs_overrides or {})))
     # Static tile lattice for synthetic rendering (loaded once per episode).
     grid = MAP_GRID_JSON if (use_image and image_mode == "synthetic") else None
     tmp_png = None
@@ -146,6 +148,9 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
         "info_only_tasks": cenv.obs_config.info_only_tasks,
         "casework_room_mark": cenv.obs_config.casework_room_mark,
         "human_parity": cenv.obs_config.human_parity,
+        "text_map": cenv.obs_config.text_map,
+        "morning_report": cenv.obs_config.morning_report,
+        "text_state": cenv.obs_config.text_state,
            "action_format": "tools",
            "obs_encoding": (obs_encoding if state_only else "json"),
            # K = number of turns the policy sees INCLUDING the current one. K=1 is the legacy

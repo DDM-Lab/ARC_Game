@@ -84,8 +84,11 @@ def load_pack(name_or_path: str = DEFAULT_PACK) -> PromptPack:
 
 
 def render(pack: PromptPack, *, manual_transfers: bool = False, wire_format: str = "typed",
-           image_mode: str = "none") -> str:
-    """Compose a pack into the system prompt for one run's settings."""
+           image_mode: str = "none", obs_flags: dict | None = None) -> str:
+    """Compose a pack into the system prompt for one run's settings. A gate "obs:<flag>" takes the
+    section `<key>_on` or `<key>_off` by that observation flag (cora.observation.ObsConfig; absent
+    from `obs_flags` = on), so the prompt only describes what the observation carries."""
+    obs_flags = obs_flags or {}
     if wire_format not in WIRE_FORMATS:
         raise ValueError(f"wire_format must be one of {WIRE_FORMATS}, got {wire_format!r}")
     if image_mode not in IMAGE_MODES:
@@ -98,6 +101,8 @@ def render(pack: PromptPack, *, manual_transfers: bool = False, wire_format: str
             return pack.sections[f"{key}_{wire_format}"]
         if gate == "manual_transfers":
             return pack.sections.get(key, "") if manual_transfers else ""
+        if gate and gate.startswith("obs:"):
+            return pack.sections.get(f"{key}_{'on' if obs_flags.get(gate[4:], True) else 'off'}", "")
         if gate == "image":
             return pack.sections.get(f"{key}_{image_mode}", "") if image_mode != "none" else ""
         return pack.sections.get(key, "")

@@ -1407,6 +1407,9 @@ def _create_casework_task(w, gid, facility, with_need):
     spec["choices"] = [dict(c) for c in spec["choices"]]
     spec["choices"][0]["deliveryQuantity"] = with_need
     spec["_gid"] = gid
+    g = w.clients.group(gid)
+    # group.GetRoundsInFacility(currentRound), the {1} of ClientStayTracker's card text
+    spec["_rounds"] = _unity_round(w) - g.arrival_round if g is not None else 0
     t = Task(w.tasks.next_id, "BackToHome", 0, spec["roundsRemaining"],
              task_type=spec.get("taskType") or "Advisory")
     t.rounds_remaining -= 1
@@ -1475,7 +1478,7 @@ def _food_blockage_alert(w, payload, loaded=0):
     title = "Delivery Blocked by Flood"
     _p, v = w.tasks.fleet.drop_veh.pop(id(payload), (None, None))
     phase = "en route to drop-off" if loaded else "en route to pick-up"
-    desc = (f"Vehicle Vehicle {v + 1 if v is not None else '?'} was blocked by flooding while {phase} "
+    desc = (f"Vehicle {v + 1 if v is not None else '?'} was blocked by flooding while {phase} "
             f"with {payload[1]} meals from {src} to {dest}.")
     w.tasks.add(Task(w.tasks.next_id, "None", 0, _ALERT_ROUNDS, task_type="Alert"))
     w.generated_specs[w.tasks.next_id] = (
@@ -2015,7 +2018,7 @@ def _destroy_pending(w: World) -> None:
 def _end_of_day_waste(w: World) -> None:
     """BuildingResourceStorage.OnSimulationEndedCheckEndOfDayWaste: when the day's last round
     ends, every non-community storage that wastes records what it still holds (the day reset
-    removes it). Recorded only -- it feeds S_Waste, which the live score does not apply."""
+    removes it). Then the GUI's end-of-day report applies S_Waste to satisfaction (Report.day_report)."""
     by_type = _ECON_C.get("storage_by_type") or {}
     for b in w.economy.buildings:
         if b["type"] == "Community" or not (by_type.get(b["type"]) or {}).get("enableFoodWaste"):
@@ -2023,6 +2026,7 @@ def _end_of_day_waste(w: World) -> None:
         left = (b.get("resources") or {}).get("foodPacks") or 0
         if left > 0:
             w.economy.report.food_wasted += left
+    w.economy.report.day_report(w.economy)
 
 
 def _daily_report(w: World) -> None:
@@ -2080,7 +2084,7 @@ def _report_summary(w) -> str:
         s += "\u2705 All areas are clear.\n"
     elif tiles <= 10:
         s += "\u26a0\ufe0f Flooding is limited to a small area."
-        s += f" {affected} {word} have less capacity." if affected > 0 else " No shelters are affected."
+        s += f" {affected} {word} {'has' if affected == 1 else 'have'} less capacity." if affected > 0 else " No shelters are affected."
         s += "\n"
     elif tiles <= 20:
         s += "\u26a0\ufe0f Flooding is spreading through several neighborhoods."
@@ -2764,21 +2768,12 @@ def _food_can_execute(w: World, choice, facility, requested) -> bool:
     return not all(w.tasks.fleet.damaged)
 
 
-def _answer_casework(w: World, task_id, task, choice, choice_id, facility, demanded) -> bool:
-    """The casework choice is a SELF-WALK since main-bugfixes 5d922203.
-
-    TaskDetailUI routes a SpecificBuilding=CaseworkSite destination through
-    ExecuteFallbackDelivery -> DetermineChoiceDeliveryDestination (operational casework
-    sites other than the source, with room once inbound is counted, NEAREST first) ->
-    ClientRelocationHandler.ExecuteToSpecificDestination: route must exist, send =
-    min(requested, source population, effective space), the people leave the source NOW
-    and land `relocationDelayRounds` later. Departure is the processing-home event:
-    HandleSelfWalkDeparture -> RemoveClientsByQuantity(source, count, groupId) takes the
-    task's own group's needy members first and credits caseworkProcessed at that moment --
-    merge_v4 s10: Shelter_0 100 -> 84 and caseworkProcessed 16 the round the walk is
-    queued, the 16 landing at Casework Alpha two rounds later with no tracker draws.
-    No destination, no route or no room -> false -> the task stays on the board (its
-    impacts are applied first, as CompleteTaskAction does)."""
+def casework_target(w: World, facility, demanded):
+    """Where a casework group from `facility` would go: (site, its free room, whether the road there is
+    open), or None when no operational site has room for the whole group. The game picks ONE site, the
+    nearest with room by straight-line distance (TaskSystem.DetermineChoiceDeliveryDestination), and
+    refuses the answer when that site's road is flooded even if another site is reachable. Shared by
+    _answer_casework (the refusal) and export._feasibility (the panel's grey-out), so they agree."""
     src_cell = w._facility_cell(facility)
     flooded = w.flooded_road_cells()
     # IsValidDeliveryDestination: room (effective space) for the whole requested quantity,
@@ -2807,10 +2802,30 @@ def _answer_casework(w: World, task_id, task, choice, choice_id, facility, deman
         if best is None or dist < best[0]:
             best = (dist, b["name"], space, dst_cell)
     if best is None:
-        return False
+        return None
     _dist, dest, space, dst_cell = best
-    if roads.path_length(src_cell, dst_cell, flooded) is None:
+    return dest, space, roads.path_length(src_cell, dst_cell, flooded) is not None
+
+
+def _answer_casework(w: World, task_id, task, choice, choice_id, facility, demanded) -> bool:
+    """The casework choice is a SELF-WALK since main-bugfixes 5d922203.
+
+    TaskDetailUI routes a SpecificBuilding=CaseworkSite destination through
+    ExecuteFallbackDelivery -> DetermineChoiceDeliveryDestination (operational casework
+    sites other than the source, with room once inbound is counted, NEAREST first) ->
+    ClientRelocationHandler.ExecuteToSpecificDestination: route must exist, send =
+    min(requested, source population, effective space), the people leave the source NOW
+    and land `relocationDelayRounds` later. Departure is the processing-home event:
+    HandleSelfWalkDeparture -> RemoveClientsByQuantity(source, count, groupId) takes the
+    task's own group's needy members first and credits caseworkProcessed at that moment --
+    merge_v4 s10: Shelter_0 100 -> 84 and caseworkProcessed 16 the round the walk is
+    queued, the 16 landing at Casework Alpha two rounds later with no tracker draws.
+    No destination, no route or no room -> false -> the task stays on the board (its
+    impacts are applied first, as CompleteTaskAction does)."""
+    target = casework_target(w, facility, demanded)
+    if target is None or not target[2]:                  # no site with room / its road is flooded
         return False
+    dest, space, _routed = target
     src = w.economy.facility(facility)
     available = ((src.get("resources") or {}).get("population") or 0) if src else 0
     to_send = min(demanded, available) if demanded > 0 else available
@@ -3100,7 +3115,7 @@ def _deliverable(w: World, choice, tag, quantity=0) -> int:
 def open_choices(w: World):
     """Every (task_id, choice_id) the planner may answer this round.
 
-    NOT feasibility-filtered. CheckFeasibility greys choices out in the GUI, but the gym
+    NOT feasibility-filtered. The task panel greys choices out in the GUI, but the gym
     payload that BuildTaskContext produces carries every choice: measured on a capture,
     all 15 food tasks offered choiceIds (0, 1, 2) with no filtering, and the policy picked
     the kitchen order every time. An agent can therefore choose something that cannot be

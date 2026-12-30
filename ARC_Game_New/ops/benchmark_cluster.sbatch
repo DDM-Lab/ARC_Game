@@ -65,6 +65,9 @@ mkdir -p "$OUT"
 # TRANSFERS: task_only suppresses standalone transfers (human-faithful); manual enumerates them.
 # PROMPT: prompt pack name or path (default: cora.prompts.DEFAULT_PACK, the benchmark prompt; see prompts/). ABLATE: rule ablation spec.
 # SEED: base seed; episode i uses SEED+i, so arms see identical scenarios.
+# SEEDS: a seed list (file, one per line, or "a,b,c"); overrides SEED and EPISODES, e.g. bench/seeds/human_c0_c1.txt.
+# RESUME: non-empty = skip seeds already in $OUT's episodes.jsonl (a requeued or resubmitted job carries on).
+# Study rules: export CORA_STUDY_RULES=1 before sbatch (the simulator reads it).
 # ENV: unity (default) or sim -- sim plays the surrogate (oracle.sim) instead of the headless build.
 # MAP_CONFIG: map JSON path for every episode, or "none" for the built-in layout (default: the
 #   build's bundled map_config.json). Each episode record carries the map fingerprint it ran.
@@ -189,7 +192,8 @@ echo "=== models: $MODELS"
 $PY -u -m bench --models "$MODELS" \
     --episodes "$EPISODES" --rounds "$ROUNDS" --workers "$WORKERS" \
     "${FMT[@]}" "${EXTRA[@]}" \
-    --out "$OUT" --base-port "$BASE_PORT" --env "$ENV" ${SEED:+--seed "$SEED"} ${MAP_CONFIG:+--map-config "$MAP_CONFIG"}
+    --out "$OUT" --base-port "$BASE_PORT" --env "$ENV" ${SEED:+--seed "$SEED"} ${MAP_CONFIG:+--map-config "$MAP_CONFIG"} \
+    ${SEEDS:+--seeds "$SEEDS"} ${RESUME:+--resume}
 RC=$?
 kill "$WATCHDOG" 2>/dev/null
 echo "=== exit=$RC  $(date)"

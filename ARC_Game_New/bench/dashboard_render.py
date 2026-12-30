@@ -276,3 +276,4 @@ if __name__ == "__main__":
     out = sys.argv[2] if len(sys.argv) > 2 else "arc_dashboard.png"
     grd = sys.argv[3] if len(sys.argv) > 3 else "arc_map_grid.json"
     print(render_dashboard(json.load(open(src)), out, grd))
+

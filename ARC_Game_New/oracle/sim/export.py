@@ -236,23 +236,21 @@ def _feasibility(w, c, facility, qty, gone=False, dest=None) -> tuple:
     panel and that the gym exports per choice as (feasible, unavailableReason). Ported literally,
     reason strings included, because the models read them; it is NOT the execution gate
     (S._food_can_execute / S._relocation_can_execute decide what an answer does):
-      - a choice that delivers nothing, an immediate food airlift and a send-to-casework choice
-        are always feasible;
+      - a choice that delivers nothing is always feasible;
+      - an immediate food airlift (Rapid Response) needs its destination and need left after the
+        food already inbound, the first two steps of the kitchen check below (H4, 2026-11-19);
       - a kitchen food delivery (FoodDeliveryHandler.CanExecute) needs need left after the food
         already inbound, a reachable operational kitchen with unreserved stock, enough
         unreserved stock everywhere for a requireFullQuantity choice, and an undamaged vehicle;
-      - a relocation (ClientRelocationHandler.CheckFeasibility) needs residents left and some
-        space at the destinations; a road (non-immediate) one also an undamaged vehicle and a
-        flood-free route to a destination with space -- though relocations self-walk since
-        5d922203 and use no vehicle (a game bug, kept for parity).
+      - a Shelter/Motel relocation (ClientRelocationHandler.CanExecute, as the panel checks it)
+        needs residents left and room for the whole group across the destinations, reachable
+        by road unless it is immediate.
     `facility` is the task's triggering facility, `qty` the choice's resolved deliveryQuantity."""
     if not (c.get("triggersDelivery") or c.get("immediateDelivery")):
         return True, ""
     cargo, immediate = c.get("deliveryCargoType"), bool(c.get("immediateDelivery"))
     undamaged = any(not d for d in w.tasks.fleet.damaged)
     if cargo == 1:
-        if immediate:
-            return True, ""
         # FoodDeliveryHandler.CanExecute's destination is FindTriggeringFacility: an operational
         # building (uct 7021 d24: Shelter Bravo's follow-up food request, its shelter not
         # operational, "Destination not found" where the port reached the need check).
@@ -267,6 +265,8 @@ def _feasibility(w, c, facility, qty, gone=False, dest=None) -> tuple:
         if need <= 0:
             return False, (f"{inbound} meals already inbound \u2014 need is covered" if inbound > 0
                            else "No food is currently needed here")
+        if immediate:            # Rapid Response: no kitchen or vehicle steps (H4, 2026-11-19)
+            return True, ""
         dst = w._facility_cell(facility)
         flooded = w.flooded_road_cells()
         outbound = w.tasks.outbound_by_kitchen()
@@ -299,25 +299,65 @@ def _feasibility(w, c, facility, qty, gone=False, dest=None) -> tuple:
             return False, "No undamaged vehicle available for food delivery"
         return True, ""
     cat = c.get("destinationCategory") or ""
+    # People leave from FindTriggeringFacility's building, which its substring match can make
+    # another one than the card names (Shelter Alpha's casework request drawing on Shelter Foxtrot,
+    # 2026-11-19); the checks use that building, the messages the card's name, as the panel does.
+    src_name = dest or facility
     if cargo == 0 and cat == "CaseworkSite":
+        # TaskDetailUI.ValidateSpecificBuildingPopulationDestination, the panel's casework gate
+        # since 2026-11-17: an operational site with room (people walking there counted) for
+        # the whole group, min(choice quantity, the source's population).
+        sites = w.economy.operational("CaseworkSite")
+        if not sites:
+            return False, "There is no Casework Site currently built on the map. Build one first to use this option."
+        src = w.economy.facility(src_name) if src_name else None
+        available = ((src or {}).get("resources") or {}).get("population") or 0
+        if available <= 0:
+            return False, f"No clients at {facility} to relocate"
+        requested = min(int(qty), available) if int(qty) > 0 else available
+
+        def space(b):
+            res = b.get("resources") or {}
+            cap = res.get("populationCapacity")
+            return 10 ** 9 if cap is None else cap - (res.get("population") or 0) - S._walking_to(w, b["name"])
+        if not any(space(b) >= requested for b in sites):
+            return False, f"Casework Site doesn't have enough available capacity to receive {requested} clients."
+        # ...and the site Confirm would send them to must be reachable (2026-11-19): the same pick
+        # and road check as the answer itself (S.casework_target).
+        target = S.casework_target(w, src_name, int(qty))
+        if target is not None and not target[2]:
+            src_cell, flooded = w._facility_cell(src_name), w.flooded_road_cells()
+            other = any(b["name"] not in (target[0], src_name) and space(b) >= requested
+                        and src_cell is not None and w._facility_cell(b["name"]) is not None
+                        and S.roads.path_length(src_cell, w._facility_cell(b["name"]), flooded) is not None
+                        for b in sites)
+            return False, (f"The nearest Casework Site with room ({target[0]}) is cut off by flooding, and "
+                           "clients are only sent to the nearest one." if other
+                           else f"Every route from {facility} to a Casework Site with room is flooded.")
         return True, ""
     if cargo == 0:
+        # ClientRelocationHandler.CanExecute, the panel's own check (TaskDetailUI.ValidateChoiceDelivery,
+        # path check only for a walking relocation): room for the WHOLE group across the
+        # destinations. It used CheckFeasibility (any room at all, plus a vehicle the self-walk
+        # does not use), so agents saw choices open that the player saw greyed (2026-11-19).
         to_motel = cat == "Motel"
         to_shelter = not to_motel
-        src = w.economy.facility(facility) if facility else None
+        src = w.economy.facility(src_name) if src_name else None
         if src is None:
-            return False, "Source facility not found"
-        if ((src.get("resources") or {}).get("population") or 0) <= 0:
-            return False, "No residents left to relocate"
+            return False, f"Cannot find source facility '{facility}'"
+        available = (src.get("resources") or {}).get("population") or 0
+        if available <= 0:
+            return False, f"No clients at {facility} to relocate"
         label = "shelter/motel" if to_shelter and to_motel else "shelter" if to_shelter else "motel"
-        if sum(n for _, n in S._walk_destinations(w, facility, to_shelter, to_motel, filter_by_path=False)) <= 0:
-            return False, f"No space available at any {label}"
-        if immediate:
-            return True, ""
-        if not undamaged:
-            return False, "No undamaged vehicle available"
-        if not S._walk_destinations(w, facility, to_shelter, to_motel, filter_by_path=True):
-            return False, f"All routes to the {label} are blocked by flooding"
+        space = sum(n for _, n in S._walk_destinations(w, src_name, to_shelter, to_motel,
+                                                         filter_by_path=not immediate))
+        if space <= 0:
+            return False, (f"No {label} is reachable: either none exist on the map, every route is "
+                           "blocked, or none have space.")
+        to_send = min(int(qty), available) if int(qty) > 0 else available
+        if space < to_send:
+            return False, (f"Only {space} of {to_send} clients could be placed: not enough accessible "
+                           f"{label} capacity on the map.")
     return True, ""
 
 
@@ -383,8 +423,8 @@ def _task(w, tid, task):
         c1 = next((c for c in spec.get("choices") or [] if c.get("choiceId") == 1), {})
         pop_amount = g.with_need if g is not None else int(c1.get("deliveryQuantity") or 0)
         title = "Casework Request"
-        desc = (f"Clients have been in shelter for {facility} rounds and are requesting casework "
-                f"assistance.|CLIENT_GROUP_ID:{spec.get('_gid')}")
+        desc = (f"Clients at {facility} have been in shelter for {spec.get('_rounds', 0)} rounds and are "
+                f"requesting casework assistance.|CLIENT_GROUP_ID:{spec.get('_gid')}")
     elif spec.get("taskTitle") and def_id not in _assets():
         desc = spec.get("taskDescription", desc)       # code-built: morning report, departures
 

@@ -47,6 +47,12 @@ class ObsConfig:
                               building; the map (roads, flooded tiles, river, forest, buildings, free
                               sites); and whether last turn's actions went through. Nothing is
                               computed that the Director works out alone (fit, reachability).
+    text_map                  with human_parity, the map as text rows (ablation: off = no map block)
+    morning_report            with human_parity, the morning report's text (ablation: off = its card
+                              shows only its title, as before minimal_v8)
+    text_state                off = the text gives only last turn's results, a one-line workers summary
+                              and the task cards; the rest is read from the screenshot (the image arm
+                              R2, 2026-11-18)
     """
     show_impacts: bool = True
     mark_unavailable_choices: bool = False
@@ -54,6 +60,9 @@ class ObsConfig:
     officer_extras: bool = False
     info_only_tasks: bool = False
     human_parity: bool = False
+    text_map: bool = True
+    morning_report: bool = True
+    text_state: bool = True
 
 
 # ── building the observation ────────────────────────────────────────────────
@@ -125,11 +134,13 @@ def observe(game_state: dict, actions: list | None = None, config: ObsConfig = O
     if config.officer_extras:
         _add_officer_extras(obs, gs)
     if config.human_parity:
-        _add_human_view(obs, gs, names)
+        _add_human_view(obs, gs, names, config)
+    if not config.text_state:
+        obs["textState"] = False
     return obs
 
 
-def _add_human_view(obs, gs, names):
+def _add_human_view(obs, gs, names, config):
     """ObsConfig.human_parity: the facts on the Director's screen (see ObsConfig)."""
     obs["humanView"] = True
     si = gs.get("sessionInfo") or {}
@@ -157,15 +168,28 @@ def _add_human_view(obs, gs, names):
     full = {t["taskId"]: t for t in gs.get("allActiveTasks", [])}
     for td in obs["tasks"]:
         t = full.get(td["taskId"]) or {}
+        if not config.morning_report and _is_morning_report(t):
+            continue
         desc = (t.get("taskDescription") or "").split("|", 1)[0].strip()
         if desc:
             td["desc"] = desc
         msgs = [m.strip() for m in t.get("messages") or [] if m and m.strip()]
         if msgs:
             td["messages"] = msgs
-    grid = _map_rows(gs, names)
+    grid = _map_rows(gs, names) if config.text_map else None
     if grid:
         obs["map"] = grid
+
+
+def _is_morning_report(task) -> bool:
+    """The daily weather and flood outlook card ("Day N Morning Report")."""
+    return str(task.get("taskTitle") or "").endswith("Morning Report")
+
+
+def map_view(game_state) -> dict | None:
+    """The Director's map view as rows of one character per tile plus the building key (the text
+    map of ObsConfig.text_map)."""
+    return _map_rows(game_state or {}, _display_names(game_state or {}))
 
 
 # Map cells, one character each (the Director's map view in text).
@@ -217,11 +241,20 @@ def _tasks(gs, facs, config):
     casework_room = _casework_room(gs) if config.casework_room_mark else None
     tasks = []
     for t in gs.get("allActiveTasks", []):
+        # A task at 0 rounds left is already expired (the game resolves it on the advance that
+        # zeroes it); officers read "0 left" as still answerable (2026-11-24 interview, fix 6).
+        if config.officer_extras and isinstance(t.get("roundsRemaining"), int) and t["roundsRemaining"] <= 0:
+            continue
         choices = []
         for c in (t.get("choices") or []):
             o = {"choiceId": c["choiceId"], "text": c["choiceText"][:200]}
             if config.show_impacts and c.get("impacts"):
                 o["impacts"] = {i["type"]: i["value"] for i in c["impacts"]}
+                if config.officer_extras:
+                    # "[Budget -7200]" was read as "$200" and "$700" by the officers (2026-11-17
+                    # playtest, fast-food option). Officers get the price in words; the
+                    # benchmark's text is left exactly as it was.
+                    o["impactWords"] = [_impact_words(k, v) for k, v in o["impacts"].items()]
             # The human view marks only what the game's own panel greys out; the casework marks
             # below it are refusals the panel does not show until the answer is tried.
             why = (None if not config.mark_unavailable_choices
@@ -486,8 +519,27 @@ def _add_officer_extras(obs, gs):
                 rows.append((s.get("siteId"), [(n, dist(p, q)) for n, q in landmarks]))
         if rows:
             obs["siteDistances"] = sorted(rows, key=lambda t: (t[0] is None, t[0]))
+    # Officers took a kitchen's stock for its daily output, or the reverse (2026-11-24 interview).
+    kcap = next(((f.get("resources") or {}).get("foodPacksCapacity") for f in facs
+                 if f.get("buildingType") == "Kitchen" and (f.get("resources") or {}).get("foodPacksCapacity")),
+                None)
+    if kcap:
+        obs["kitchenRefill"] = kcap
     if gs.get("motelCostPerPersonPerDay") and any("motel" in str(f.get("buildingType", "")).lower() for f in facs):
         obs["motelPerPersonPerDay"] = int(gs["motelCostPerPersonPerDay"])
+        obs["motelGuests"] = sum(f.get("currentPopulation") or 0 for f in facs
+                                 if "motel" in str(f.get("buildingType", "")).lower())
+    # Fix 6: the last round a task can be answered, as a day and round. Officers misread
+    # "N left" by one round either way (47-50% right in the 2026-11-24 interview, 100% with this).
+    si = gs.get("sessionInfo") or {}
+    day, rnd, per_day = si.get("currentDay"), si.get("currentRound"), si.get("roundsPerDay") or 4
+    if isinstance(day, int) and isinstance(rnd, int):
+        for t in obs.get("tasks") or []:
+            left = t.get("roundsLeft")
+            if isinstance(left, int) and left > 0:
+                last = (day - 1) * per_day + rnd + left - 1       # currentRound is 0-based
+                t["answerBy"] = ("this round, last chance" if left == 1
+                                 else f"Day {last // per_day + 1} round {last % per_day + 1}")
     if gs.get("dailyReports"):
         obs["dailyReports"] = gs["dailyReports"]
     clock = _clock_line(gs)
@@ -530,6 +582,8 @@ def render(obs: dict, prev: dict | None = None) -> str:
     """The observation as the compact text block a model reads. With `prev`, the facilities table
     shows only what changed since that observation (+new ~changed -removed); everything actionable
     stays in full. Officer extras, when present, follow the main block."""
+    if obs.get("textState") is False:          # ObsConfig.text_state off: the screenshot carries the rest
+        return "\n".join(_last_turn_lines(obs) + [_workers_line(obs)] + _task_lines(obs))
     facilities = render_facilities_delta(obs, prev) if prev else _facility_lines(obs)
     text = "\n".join(_last_turn_lines(obs) + _scalar_lines(obs) + facilities + _map_lines(obs)
                      + _task_lines(obs) + _available_lines(obs))
@@ -576,11 +630,10 @@ def _scalar_lines(obs):
         L.append(f"workers: {_num0(w, 'freeTrained')} trained and {_num0(w, 'freeUntrained')} untrained free "
                  f"(free units: {2 * _num0(w, 'freeTrained') + _num0(w, 'freeUntrained')}); "
                  f"{_num0(w, 'arrivingTrained')} trained and {_num0(w, 'arrivingUntrained')} untrained "
-                 f"hired, not yet arrived; {_num0(w, 'working')} working; {_num0(w, 'inTraining')} in training")
+                 f"hired, not yet arrived; {_num0(w, 'working')} working; {_num0(w, 'inTraining')} in training"
+                 " (workers in training count as in use, not idle)")
     else:
-        L.append(f"workers: freeTrained {_num0(w, 'freeTrained')} freeUntrained {_num0(w, 'freeUntrained')} "
-                 f"arrivingTrained {_num0(w, 'arrivingTrained')} arrivingUntrained {_num0(w, 'arrivingUntrained')} "
-                 f"working {_num0(w, 'working')} inTraining {_num0(w, 'inTraining')}")
+        L.append(_workers_line(obs))
     lg = obs.get("logistics", {}) or {}
     cap = lg.get("vehicleCapacity")
     L.append(f"logistics: vehiclesFree {_num0(lg, 'vehiclesFree')}" + (f" vehicleLoad {cap}" if cap else ""))
@@ -589,10 +642,24 @@ def _scalar_lines(obs):
         L.append("walking: " + "; ".join(f"{w.get('n')} {w.get('from')}->{w.get('to')} in {w.get('rounds')}r"
                                           for w in walking))
     for label in ("spend", "costs"):
-        body = " ".join(f"{k} {v}" for k, v in (obs.get(label) or {}).items())
+        c = obs.get(label) or {}
+        if obs.get("officer") and label == "costs" and c:
+            # Officers read "hireUntrained 300" as per round or per unit (2026-11-24 interview).
+            L.append(f"costs: build a facility ${c.get('build', 0):,}; hire an untrained worker "
+                     f"${c.get('hireUntrained', 0):,}; hire a trained worker ${c.get('hireTrained', 0):,}; "
+                     f"train one untrained worker ${c.get('train', 0):,}")
+            continue
+        body = " ".join(f"{k} {v}" for k, v in c.items())
         if body:
             L.append(f"{label}: {body}")
     return L
+
+
+def _workers_line(obs):
+    w = obs.get("workers", {})
+    return (f"workers: freeTrained {_num0(w, 'freeTrained')} freeUntrained {_num0(w, 'freeUntrained')} "
+            f"arrivingTrained {_num0(w, 'arrivingTrained')} arrivingUntrained {_num0(w, 'arrivingUntrained')} "
+            f"working {_num0(w, 'working')} inTraining {_num0(w, 'inTraining')}")
 
 
 _FACILITY_LEGEND = "[name type status workers/need food pop/cap site; pop+N = N more already on their way]"
@@ -669,13 +736,23 @@ def render_facilities_delta(obs, prev):
             + (rows or ["  (no change)"]))
 
 
+def _impact_words(kind, value):
+    """One choice impact as an officer reads it: a Budget impact is a price or an income."""
+    if str(kind).lower() == "budget" and isinstance(value, (int, float)):
+        amount = f"${abs(value):,.0f}"
+        return f"costs {amount}" if value < 0 else f"adds {amount} to the budget" if value > 0 else "free"
+    return f"{kind} {value}"
+
+
 def _task_lines(obs, full=False):
     """With officer ownership marked, another officer's task is one line unless `full` (the
     get_tasks read tool): 73% of the tasks an officer saw were others', 42% of its turn state."""
     tasks = obs.get("tasks", [])
     if not tasks:
         return ["tasks: (none)"]          # an absent block reads as missing information
-    L = ['tasks [id type "title" affects (roundsLeft)]:']
+    L = ['tasks [id type "title" affects (last round to answer)]:' if obs.get("officer")
+         else 'tasks [id type "title" affects (roundsLeft)]:']
+    when = lambda t: (f"answer by: {t['answerBy']}" if t.get("answerBy") else f"{t.get('roundsLeft')} left")
     others = []
     for t in tasks:
         if t.get("mine") is False and not full:
@@ -686,7 +763,7 @@ def _task_lines(obs, full=False):
         expiring = ", expires this round" if t.get("mine") and t.get("roundsLeft") == 0 \
             and not t.get("infoOnly") else ""
         L.append(f"  [{t.get('token') or task_token(t)}] {t.get('type')} \"{t.get('title')}\" "
-                 f"{t.get('affects', '')} ({t.get('roundsLeft')} left{expiring})"
+                 f"{t.get('affects', '')} ({when(t)}{'' if t.get('answerBy') else expiring})"
                  + (f" — answered by {t['owner']}" if t.get("owner") and not t.get("infoOnly") else ""))
         if t.get("desc") and obs.get("humanView"):
             L.append(f"    {t['desc']}")
@@ -700,13 +777,14 @@ def _task_lines(obs, full=False):
             L.append(f"    {t['note']}")
         for ch in t.get("choices", []):
             imp = ch.get("impacts")
-            imps = (" " + " ".join(f"[{k} {v}]" for k, v in imp.items())) if imp else ""
+            imps = (" — " + "; ".join(ch["impactWords"])) if ch.get("impactWords") \
+                else (" " + " ".join(f"[{k} {v}]" for k, v in imp.items())) if imp else ""
             na = f" — UNAVAILABLE now: {ch['unavailable']}" if ch.get("unavailable") else ""
             screen = f" (option {ch['screen']} on screen)" if ch.get("screen") else ""
             L.append(f"    {ch.get('choiceId')}{screen}: {ch.get('text')}{imps}{na}")
     if others:
         L.append("  other officers' tasks (get_tasks shows their options):")
-        L += [f"  [{t.get('token') or task_token(t)}] \"{t.get('title')}\" ({t.get('roundsLeft')} left)"
+        L += [f"  [{t.get('token') or task_token(t)}] \"{t.get('title')}\" ({when(t)})"
               + (f", {t['size']} {'meals' if 'food' in str(t.get('title')).lower() else 'people'}"
                  if t.get("size") else "")
               + f" — {t['owner']}" for t in others]
@@ -806,7 +884,10 @@ def _officer_extra_lines(obs):
             for sid, ds in obs["siteDistances"]))
     if obs.get("motelPerPersonPerDay"):
         d = obs["motelPerPersonPerDay"]
-        L.append(f"motel: ${d} per person per day, billed every round (${d / 4:g} per person per round)")
+        g = obs.get("motelGuests") or 0
+        L.append(f"motel: ${d / 4:g} per guest per round; now {g} guests = ${g * d / 4:,.0f} this round, "
+                 f"${g * d:,.0f} a day" if g else
+                 f"motel: ${d} per person per day, billed every round (${d / 4:g} per person per round)")
     sp = obs.get("scoreParts")
     if sp:
         f2 = lambda v: f"{round((v or 0) * 100)}%"
@@ -832,6 +913,9 @@ def _officer_extra_lines(obs):
             f"budget {int(r.get('startingBudget') or 0)} -> {int(r.get('endingBudget') or 0)} "
             f"(spent {int(r.get('budgetSpent') or 0)}, received {int(r.get('budgetReceived') or 0)}); "
             f"satisfaction {'+' if sc >= 0 else ''}{round(sc, 1)}")
+    if obs.get("kitchenRefill"):
+        L.append(f"kitchens: each fully staffed kitchen is refilled to {obs['kitchenRefill']} meals "
+                 "at the start of every day")
     return L
 
 

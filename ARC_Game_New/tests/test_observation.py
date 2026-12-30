@@ -145,8 +145,8 @@ def test_casework_choices_marked_until_a_casework_site_is_in_use():
 
 def test_human_view_shows_what_the_director_sees():
     """minimal_v8 (ObsConfig.human_parity) on the surrogate: the round, card text with the group size,
-    the morning report, kitchen meals/capacity, the map, last turn's results; and no option prices or
-    casework marks the Director's cards do not show."""
+    the morning report, kitchen meals/capacity, the map, last turn's results, each option's price
+    (2026-11-18); and no casework marks the Director's cards do not show."""
     from rl.cora_env import CoraEnv, CoraEnvConfig
     env = CoraEnv(CoraEnvConfig(backend="sim", seed=8570238, prompt="minimal_v8", obs_encoding="compact",
                                 history=1, max_steps=40))
@@ -159,10 +159,12 @@ def test_human_view_shows_what_the_director_sees():
     assert "100 clients from Community Charleston requested relocation." in text
     assert "Morning. " in text and "Today's focus:" in text
     assert "Kitchen Alpha Kitchen NeedWorker 0/4 0/200 " in text
-    rows = obs["map"]["rows"]
-    gs = env.game.game_state
-    assert len(rows) == gs["mapState"]["mapGrid"]["height"] and "A Kitchen Alpha" in obs["map"]["key"]
-    assert "[Budget" not in text                     # option prices are not on the Director's cards
+    assert "map" not in obs and "map (north" not in text      # off by default since 2026-11-18
+    from cora.observation import map_view
+    view = map_view(env.game.game_state)
+    assert len(view["rows"]) == env.game.game_state["mapState"]["mapGrid"]["height"]
+    assert "A Kitchen Alpha" in view["key"]
+    assert any("Budget" in (c.get("impacts") or {}) for t in obs["tasks"] for c in t["choices"])
     assert not any(c.get("unavailable", "").startswith("no casework site") for t in obs["tasks"]
                    for c in t["choices"])
 
@@ -200,3 +202,31 @@ def test_officer_state_reads_plainly_and_shows_casework_fit():
     row = _enumerate_task_choices(gs)[0]["task_choice"]
     assert row["unavailable"].startswith("no casework site has room for all 30"), row
     assert "workers: freeTrained 0 freeUntrained 3" in render(observe(gs))
+
+
+def test_map_and_morning_report_switches():
+    """2026-11-18 ablations: --obs text_map=on|off and morning_report=on|off beat the pack, and the
+    prompt describes only what the observation carries."""
+    from rl.cora_env import CoraEnv, CoraEnvConfig
+    from cora import prompts as P
+    def run(**ov):
+        env = CoraEnv(CoraEnvConfig(backend="sim", seed=8570238, prompt="minimal_v8", obs_encoding="compact",
+                                    history=1, max_steps=40, obs_overrides=ov))
+        env.reset()
+        text, *_ = env.step([])
+        return env, text
+    env, text = run(text_map=True, morning_report=True)
+    assert "map (north" in text and "Morning. " in text
+    assert env.prompt_sha == "449146937d75"                       # the v8 text as first benchmarked
+    env, text = run(text_map=False, morning_report=False)
+    assert "map (north" not in text and "Morning. " not in text and "Morning Report" in text
+    assert "`map` block" not in env.system_prompt and "morning report gives" not in env.system_prompt
+    env, text = run(text_state=False)                             # image arm R2: tasks + workers only
+    assert "workers: freeTrained" in text and "tasks" in text
+    assert "| budget " not in text and "facilities" not in text and "available:" not in text
+    assert "THE STATE TEXT lists only" in env.system_prompt
+    try:
+        run(no_such_setting=True)
+        raise AssertionError("unknown setting accepted")
+    except ValueError:
+        pass
