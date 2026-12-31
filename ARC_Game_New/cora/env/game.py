@@ -221,9 +221,10 @@ class GameEnv(gym.Env):
             "metrics": _metrics(self.previous_satisfaction, sab, 0.0, 0.0, comps),
             "valid_action_count": len(self.valid_actions), "step": 0}
 
-    def step(self, action):
-        """Run the given menu actions in order (stopping at the first one the game refuses), then
-        advance to the next decision point."""
+    def step(self, action, stop_on_refusal: bool = True):
+        """Run the given menu actions in order, then advance to the next decision point. By
+        default the first action the game refuses stops the rest; stop_on_refusal=False runs
+        every action and reports each one's result (cora.executor does this)."""
         self.current_step += 1
         parts = action if isinstance(action, (list, tuple)) else \
             [p for p in str(action or "").split(",") if p.strip()]
@@ -236,10 +237,12 @@ class GameEnv(gym.Env):
                 print(f"❌ unexpected response to execute_action: {resp.get('type')}")
                 break
             results.append(resp)
-            if not resp.get("success"):
+            if resp.get("success"):
+                executed.append(a)
+            else:
                 print(f"❌ Action failed: {resp.get('error', 'unknown error')}")
-                break
-            executed.append(a)
+                if stop_on_refusal:
+                    break
 
         # advance_time returns "game_over" (with the unchanged terminal state) when the game
         # has already ended; both carry a valid state.

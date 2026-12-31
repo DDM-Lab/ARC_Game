@@ -66,6 +66,14 @@ def parse_args(argv=None):
                     help="keep the finished games already in <out>/episodes.jsonl and play only the rest "
                          "(a game that ended in an error is played again)")
     ap.add_argument("--validate", action="store_true")
+    # v7.1 harness fixes. A refused call no longer stops the rest of the turn (always on). The two
+    # knobs below default OFF, so a run matches the paper (bench-icml) runs; turn them on for ablations.
+    ap.add_argument("--feedback", dest="feedback", action="store_true",
+                    help="tell the model which of its last turn's calls did not run (no effect with the "
+                         "human-parity observation, whose 'last turn:' line already says so)")
+    ap.add_argument("--retries", type=int, default=0,
+                    help="re-asks per decision when an LLM reply is cut off or has calls that cannot "
+                         "run as written (default 0; game refusals are never retried)")
     # prompt and observation
     ap.add_argument("--prompt", default=cora_prompts.DEFAULT_PACK,
                     help="prompt pack: a name in prompts/ (" + ", ".join(cora_prompts.list_packs())
@@ -201,7 +209,7 @@ def main(argv=None):
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
                     local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config, log_dir=str(ulog_dir),
                     backend=args.env, obs_overrides=_obs_overrides(args.obs),
-                    briefing_dir=args.briefing_images)
+                    briefing_dir=args.briefing_images, call_feedback=args.feedback, retries=args.retries)
     port_pool = queue.Queue()
     for w in range(args.workers):
         port_pool.put(args.base_port + w)

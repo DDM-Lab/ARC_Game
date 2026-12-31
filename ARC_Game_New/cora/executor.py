@@ -283,6 +283,30 @@ def _unpack(call, k):
     return f"call_{k}", name, args
 
 
+def check_calls(calls, env) -> list:
+    """The calls that cannot run as written, without touching the game: unknown tools, unreadable
+    or wrong arguments, and calls that resolve to nothing on this turn's menu (no such site, no
+    training offer, ...). These are format and validation errors, which a policy can fix and
+    resend; a refusal by the game itself only shows up when the turn runs."""
+    results, _ = plan_turn(calls, env)
+    return [r for r in results if r.status != "resolved"]
+
+
+def feedback_text(results) -> str:
+    """One short block on how the policy's last turn went, for the next turn's user message:
+    every call that did not run, with the reason. Empty when every call ran or none was made."""
+    bad = [r for r in results if r.status != "executed"]
+    if not results:
+        return ""
+    if not bad:
+        return f"Last turn: all {len(results)} of your calls ran."
+    lines = [f"Last turn: {len(results) - len(bad)} of {len(results)} of your calls ran. These did not:"]
+    for r in bad:
+        args = json.dumps(r.args, sort_keys=True) if r.args else ""
+        lines.append(f"- {r.tool or '?'}({args}): {r.status}, {r.reason or 'no reason given'}")
+    return "\n".join(lines)
+
+
 def plan_turn(calls, env):
     """Resolve without executing: (results, resolver). execute_turn runs the result through the gym;
     the officer router (Menu) commits it over the websocket. Resolved indices point into
@@ -302,17 +326,22 @@ class Menu:
         return self.valid_actions
 
 
-def execute_turn(env, calls):
+def execute_turn(env, calls, stop_on_refusal: bool = False):
     """Resolve and run one turn's tool calls, then advance the game one round.
 
-    Returns (results, (obs, reward, terminated, truncated, info)). Nothing here is shown to the
-    model; the results are for logs and metrics.
+    Every resolved call is run, even after the game refuses an earlier one: a refused call is
+    marked refused with the game's reason and the rest still run. (Before v7.1 the first refusal
+    stopped the turn, so one refused `train` silently cancelled every later train and staff call.
+    stop_on_refusal=True restores that contract, for replaying games recorded under it.)
+
+    Returns (results, (obs, reward, terminated, truncated, info)). The results are for logs and
+    metrics, and for rl.CoraEnv's feedback line on the next turn.
     """
     results, tr = plan_turn(calls, env)
-    return _run(env, results, tr.actions)
+    return _run(env, results, tr.actions, stop_on_refusal)
 
 
-def _run(env, results, actions):
+def _run(env, results, actions, stop_on_refusal: bool = False):
     """Commit task answers (keeping the game's refusal reason), then run the game actions in
     ORDER with env.step — which also simulates the round — and record each call's outcome."""
     ordered = sorted([r for r in results if r.status == "resolved"], key=lambda r: ORDER.get(r.tool, 99))
@@ -331,7 +360,7 @@ def _run(env, results, actions):
     # synthesized staff actions.
     env.valid_actions = actions
     owners = [(r, i) for r in ordered if r.choice is None for i in r.action_indices]
-    step = env.step(",".join(str(i) for _, i in owners))
+    step = env.step(",".join(str(i) for _, i in owners), stop_on_refusal=stop_on_refusal)
     info = step[4] if isinstance(step[4], dict) else {}
     # The game actions sent, in order (exact Unity payloads): what a replay must send again.
     info["dispatched"] = [actions[i] for _, i in owners]
@@ -339,8 +368,8 @@ def _run(env, results, actions):
     for r in ordered:
         if r.choice is None:
             r.status = "executed"
-    # One execution result per index, in order; a failed index marks its call refused. If the
-    # game stopped early, the indices it never reached have no result: those calls did not run.
+    # One execution result per index, in order; a failed index marks its call refused. An index
+    # with no result (an env that still stops at the first refusal) did not run.
     for k, (r, _) in enumerate(owners):
         res = exres[k] if k < len(exres) else None
         if res is None:
