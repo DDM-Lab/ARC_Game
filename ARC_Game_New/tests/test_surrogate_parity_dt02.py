@@ -34,7 +34,8 @@ sys.exit(1 if any(out.values()) else 0)
 
 @pytest.mark.parametrize("path", FIXTURES, ids=[os.path.basename(p)[:-8] for p in FIXTURES])
 def test_surrogate_reproduces_dt02(path):
-    env = dict(os.environ, ARC_GYM_FIXED_DELTA="0.2", PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, ARC_GYM_FIXED_DELTA="0.2", PYTHONDONTWRITEBYTECODE="1",
+               CORA_SCORE_WASTE="0")   # headless Unity never applies the GUI's waste term
     r = subprocess.run([sys.executable, "-c", _CHECK, path], cwd=ROOT, env=env,
                        capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, (r.stdout + r.stderr)[-2000:]
