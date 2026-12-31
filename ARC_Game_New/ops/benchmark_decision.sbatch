@@ -4,6 +4,7 @@
 #
 #   MODEL_NAME=clef-flash CKPT=/zfsauton/scratch/$USER/models/decision/Cloudflare__clef-flash \
 #     sbatch ops/benchmark_decision.sbatch
+#   BACKEND=tdecision needs MODEL_NAME=T-Decision-1 (the adapter rejects requests naming any other model, HTTP 422)
 #   BACKEND=jev MODEL_NAME=jev-9b CKPT=/zfsauton/scratch/$USER/models/decision/autotrust__JEV-9B \
 #     sbatch ops/benchmark_decision.sbatch      # vLLM + ops/serve_jev.py
 #

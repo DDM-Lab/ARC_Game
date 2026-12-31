@@ -103,6 +103,15 @@ def install():
 
     GM.Glide.from_pretrained = classmethod(from_pretrained)
 
+    # GLiDE-27B's recurrent depth blends a block's input with its output (recurrent._lerp); when the block
+    # spans the GPU split the two sit on different devices, so bring the output to the input's device.
+    try:
+        import glide.recurrent as GR
+        _lerp = GR._lerp
+        GR._lerp = lambda h, y, g: _lerp(h, y.to(h.device), g)
+    except ImportError:
+        pass
+
 
 if __name__ == "__main__":
     install()
