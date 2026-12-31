@@ -64,7 +64,7 @@ Output `$C/icml/decision/<name>_v2/` (smokes: `smoke_<name>/`, 3 seeds).
 | GLiDE-2B (Fastino) | glide | 0.993 | running: 72 games, 1.003 |
 | MOBIUS-1 Flash 9B | hf | 0.959 | running: 96 games, 1.015 |
 | GLiDE-9B | glide | 0.762 | rerun 176638 (first try: every game timed out at 8 workers; now 6 workers, CORA_DM_TIMEOUT=1200) |
-| Perplexity Decider Flash 4B | pplx | 0.653 | running: 61 games, 0.820 |
+| Perplexity Decider Flash 4B | pplx | 0.653 | done: 119, 0.784 ± 0.021 (25% empty turns) |
 | T-Decision-1-4B (T-Tech) | tdecision (vLLM + their adapter) | queued | |
 | GLiDE-27B | glide2 (2 A6000s, ops/glide_split.py) | queued | |
 | Perplexity Decider 27B | pplx2 (2 A6000s) | queued | |
