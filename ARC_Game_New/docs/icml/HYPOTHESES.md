@@ -4,9 +4,9 @@ Status: **open** (no data yet), **leaning** (partial data), **settled** (enough 
 Numbers are means over the 119 human seeds unless noted; paired = difference on the same seeds (± SE).
 
 ## H1. Search on the simulator beats every LLM, and the rules baseline beats most of them
-- **settled (open-weight), leaning (frontier).** Rules 1.713; MCTS fair 64k 1.813; RHEA clairvoyant 64k
-  1.859. Best open-weight Qwen3.8-27B 1.360; best frontier so far Gemini-4 Argon 1.643 (50 C0 seeds,
-  re-scored with waste). Pending: frontier on all 119 seeds.
+- **settled (open-weight), open (frontier).** Rules 1.713; MCTS fair 64k 1.813; RHEA clairvoyant 64k
+  1.859. Best open-weight Qwen3.8-27B 1.360. Frontier pilot so far: GPT-6.1 Terra 1.539, Gemini-4
+  Hydrogen 1.476, Haiku 5.5 1.292 (partial). Pending: frontier on all 119 seeds.
 
 ## H2. LLMs land inside the human range, mostly above the median human
 - **leaning.** Humans: C0 0.993, C1 1.113 (all players); bottom 50% 0.655/0.820, top 50% 1.330/1.414,
