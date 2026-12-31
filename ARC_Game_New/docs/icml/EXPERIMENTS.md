@@ -4,7 +4,7 @@ One row per arm. Canonical config unless the arm says otherwise (see README). Sc
 games finished without error; `n` = games done / 119. Paths: Auton `$C=/zfsauton/scratch/cpulling/CORA`.
 Only runs on the paper's code and config (from 2026-12-30 on) belong here; older results are not
 comparable and are left out. Update the row when a run starts, finishes or is dropped; put anything longer in HYPOTHESES.md.
-Last full update: 2026-12-30 21:40 ET.
+Last full update: 2026-12-30 22:20 ET.
 
 ## Baselines and search (CPU, oracle.sim)
 
@@ -32,7 +32,7 @@ Output `$C/icml/llm/<tag>_<suffix>/episodes.jsonl`.
 | q35_9b_nothink | Qwen3.5-9B | done | 119 | 1.295 |
 | q35_9b_think | Qwen3.5-9B | done | 119 | 1.315 |
 | q38_27b_nothink | Qwen3.8-27B (TP=2) | done | 119 | 1.360 |
-| q38_27b_think | Qwen3.8-27B (TP=2) | running | ~55 | — |
+| q38_27b_think | Qwen3.8-27B (TP=2) | resubmitted 176606 (quota crash at 56) | 56 | — |
 | Qwen4-35B-A3B (all arms) | weights in `$S/hf_cache` | not started | | |
 
 ### History (HISTORY=K; `_keep` = earlier turns keep their reasoning)
@@ -60,11 +60,11 @@ Output `$C/icml/decision/<name>_v2/` (smokes: `smoke_<name>/`, 3 seeds).
 
 | Model | Backend | Smoke (3 games) | Full 119 |
 |---|---|---|---|
-| IVE-4B (Illuin) | ive | 1.254 | queued |
-| GLiDE-2B (Fastino) | glide | 0.993 | queued |
-| MOBIUS-1 Flash 9B | hf | 0.959 | queued |
-| GLiDE-9B | glide | 0.762 | queued (slow: 27 min / 3 games) |
-| Perplexity Decider Flash 4B | pplx | 0.653 | queued |
+| IVE-4B (Illuin) | ive | 1.254 | running: 48 games, 1.204 |
+| GLiDE-2B (Fastino) | glide | 0.993 | running: 72 games, 1.003 |
+| MOBIUS-1 Flash 9B | hf | 0.959 | running: 96 games, 1.015 |
+| GLiDE-9B | glide | 0.762 | rerun 176638 (first try: every game timed out at 8 workers; now 6 workers, CORA_DM_TIMEOUT=1200) |
+| Perplexity Decider Flash 4B | pplx | 0.653 | running: 61 games, 0.820 |
 | T-Decision-1-4B (T-Tech) | tdecision (vLLM + their adapter) | queued | |
 | GLiDE-27B | glide2 (2 A6000s, ops/glide_split.py) | queued | |
 | Perplexity Decider 27B | pplx2 (2 A6000s) | queued | |
@@ -77,9 +77,12 @@ Pilot started 2026-12-30 19:55 ET from cpulling's Mac (4 workers each), bench-ic
 | Model | Status | n | Score so far |
 |---|---|---|---|
 | openai/gpt-6.1-terra | done | 119 | 1.524 |
-| gemini/gemini-4-hydrogen | running | 82 | 1.460 |
-| us.anthropic.claude-haiku-5-5 | running | 92 | 1.285 |
-| Opus 5.5, GPT-6.3 Astra, GPT-6.1 Sol, Gemini-4 Argon/Carbon, Kimi K3 | after the pilot | | |
+| gemini/gemini-4-hydrogen | done | 119 | 1.460 |
+| us.anthropic.claude-haiku-5-5 | done | 119 | 1.286 |
+| openai/gpt-6.1-sol | done | 119 | 1.428 |
+| us.anthropic.claude-sonnet-5 (no Sonnet 5.5 on the gateway) | done | 119 | 1.399 |
+| gemini/gemini-4-carbon | running | 87 | 1.651 |
+| Opus 5.5, GPT-6.3 Astra, Gemini-4 Argon, Kimi K3 | top tier, after a cost estimate | | |
 
 
 ## Humans (playtests, GUI final scores with waste)

@@ -32,6 +32,7 @@ LLM's, so scores are comparable across arms. `pick` chooses each option: "argmax
 from __future__ import annotations
 
 import json
+import os
 import random
 import urllib.request
 from typing import Any, Optional
@@ -179,7 +180,9 @@ def tool_calls(answers: dict, decode: dict, mode: str = "argmax", rng: Optional[
 class Client:
     """POST /v1/systemone on a local or remote decision-model server."""
 
-    def __init__(self, base_url: str, api_key: Optional[str] = None, timeout: float = 120.0):
+    def __init__(self, base_url: str, api_key: Optional[str] = None, timeout: Optional[float] = None):
+        # CORA_DM_TIMEOUT (seconds, default 120): slow servers under many parallel games (GLiDE-9B) need more.
+        timeout = float(os.environ.get("CORA_DM_TIMEOUT", 120)) if timeout is None else timeout
         self.url = base_url.rstrip("/") + ("" if base_url.rstrip("/").endswith("/v1/systemone") else "/v1/systemone")
         self.api_key, self.timeout = api_key, timeout
 
