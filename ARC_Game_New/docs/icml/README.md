@@ -25,4 +25,6 @@ anything, and update it when you start, finish or abandon a run.**
   copies are rsynced from this branch, never edited in place.
 - **Cluster etiquette:** no work on login nodes (only ls/cat/squeue/sacct/sbatch); downloads and
   deletions go through CPU sbatch jobs. Auton caps a user at 50 queued jobs and ~2 TB scratch.
+- **Human play data is not in this repo** (the repo is public): per-game human scores, raw playtest logs and
+  session ids are shared separately; only the seed lists (`bench/seeds/`) and summary scores live here.
 - **Secrets:** gateway and WandB keys stay in your own files/env vars; never in this repo or a log.
