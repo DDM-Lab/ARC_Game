@@ -208,7 +208,7 @@ def main(argv=None):
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
                     local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config,
                     backend=args.env, obs_overrides=_obs_overrides(args.obs),
-                    briefing_dir=args.briefing_images, call_feedback=args.feedback)
+                    briefing_dir=args.briefing_images, call_feedback=args.feedback, retries=args.retries)
     port_pool = queue.Queue()
     for w in range(args.workers):
         port_pool.put(args.base_port + w)
