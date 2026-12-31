@@ -55,6 +55,16 @@ WORKERS=${WORKERS:-8}
 # takes BASE_PORT+900): above Ray's worker ports, below Linux's ephemeral range (32768-60999), where
 # outgoing connections take ports first and a Unity bind fails with "Address already in use".
 BASE_PORT=${BASE_PORT:-$(( 20000 + (${SLURM_JOB_ID:-0} % 180) * 64 ))}
+BP=$BASE_PORT
+# Job ids that agree mod 180 got the same ports, and two such jobs on one node collided (Dec 30:
+# a decision job's health check answered by another job's vLLM). Step to the next 64-port block
+# until this job's server ports (BP+900, BP+901) are free on this node.
+_port_free() { ! (exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null; }
+for _i in $(seq 0 179); do
+  _p=$(( BP + 900 )); { _port_free $_p && _port_free $((_p + 1)); } && break
+  BP=$(( 20000 + ((${SLURM_JOB_ID:-0} + _i + 1) % 180) * 64 ))
+done
+BASE_PORT=$BP
 TAG=${TAG:-$(date +%m%d_%H%M)}
 OUT=${OUT:-benchmark_results/cluster_${MODE}_${TAG}}
 mkdir -p "$OUT"
@@ -149,6 +159,12 @@ if [ "$MODE" = "local" ]; then
   # sent exactly one call per turn (898/898 turns). Let it keep calling (bench --tool-rounds).
   case "$MODEL" in *gpt-oss*) : "${TOOL_ROUNDS:=8}" ;; esac
   EXTRA+=(--tool-rounds ${TOOL_ROUNDS:-1})
+  # KEEP_REASONING=1 (with HISTORY>1, thinking on): replay earlier reasoning in history. Pair it
+  # with VLLM_EXTRA='--chat-template ops/chat_templates/<model>_keepthink.jinja', or Qwen's
+  # template strips it again.
+  [ "${KEEP_REASONING:-0}" = "1" ] && EXTRA+=(--keep-reasoning)
+  # BRIEFING_IMAGES=<dir>: tutorial screens pinned after the system prompt (bench --briefing-images).
+  [ -n "${BRIEFING_IMAGES:-}" ] && EXTRA+=(--briefing-images "$BRIEFING_IMAGES")
   # Qwen3/3.5 emit chain-of-thought into the CONTENT channel unless the template flag is set.
   # It does NOT reduce generation (~3-5k tokens either way) but keeps content clean. Must not be
   # combined with --reasoning_effort: sending both defeats it (measured, median 16.6k chars back).
@@ -176,7 +192,10 @@ fi
 # rather than burn its whole wall-clock.
 STALL_MIN=${STALL_MIN:-30}
 ( while sleep 120; do
-    pid=$(pgrep -f "python -u -m bench" | head -1); [ -z "$pid" ] && exit 0
+    # THIS job's bench only: jobs share GPU nodes, and a bare `pgrep -f "python -u -m bench"` found
+    # another job's process (Dec 30: a stalled 27B thinking job killed a 9B job on the same node).
+    pid=$(pgrep -af "python -u -m bench" | grep -F -- "--out $OUT " | awk '{print $1}' | head -1)
+    [ -z "$pid" ] && exit 0
     newest=$(ls -t "$OUT"/*/episodes.jsonl "$OUT"/episodes.jsonl 2>/dev/null | head -1)
     [ -z "$newest" ] && continue
     age=$(( ( $(date +%s) - $(stat -c %Y "$newest" 2>/dev/null || echo 0) ) / 60 ))

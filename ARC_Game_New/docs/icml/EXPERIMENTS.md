@@ -1,0 +1,89 @@
+# Experiment log
+
+One row per arm. Canonical config unless the arm says otherwise (see README). Scores are means over
+games finished without error; `n` = games done / 119. Paths: Auton `$C=/zfsauton/scratch/cpulling/CORA`.
+Update the row when a run starts, finishes or is dropped; put anything longer in HYPOTHESES.md.
+Last full update: 2026-12-30 20:30 ET.
+
+## Baselines and search (CPU, oracle.sim)
+
+| Arm | n | Score | Output |
+|---|---|---|---|
+| noop | 119 | 0.000 | `$C/icml/c0c1/baselines/` |
+| greedy-1 / greedy-2 | 119 / 108 | 0.413 / 1.157 | `$C/icml/c0c1/baselines/` |
+| rules (no budget gate) | 119 | 1.713 | `$C/icml/c0c1/baselines/` |
+| MCTS fair 16k / 64k | 119 / 119 | 1.802 / 1.813 | `$C/icml/c0c1/search/` |
+| MCTS clairvoyant 64k | 119 | 1.837 | `$C/icml/c0c1/search/` |
+| RHEA fair 16k / 64k | 119 / 119 | 1.781 / 1.791 | `$C/icml/c0c1/search/` |
+| RHEA clairvoyant 64k | 119 | 1.859 | `$C/icml/c0c1/search/` |
+| UCT-f7 fair 64k | 119 | 1.799 | `$C/icml/c0c1/search/` |
+
+## Open-weight LLMs (vLLM on Auton, `ops/icml/submit_llm.sh`)
+
+Output `$C/icml/llm/<tag>_<suffix>/episodes.jsonl`.
+
+| Arm (tag_suffix) | Model | Status | n | Score |
+|---|---|---|---|---|
+| q25_3b_nothink | Qwen2.5-3B-Instruct | done | 119 | 0.349 |
+| q3_4b_2507_nothink | Qwen3-4B-Instruct-2507 | done | 119 | 1.284 |
+| q35_4b_nothink | Qwen3.5-4B | done | 119 | 1.226 |
+| q35_4b_think | Qwen3.5-4B | done | 119 | 1.203 |
+| q35_9b_nothink | Qwen3.5-9B | done | 119 | 1.295 |
+| q35_9b_think | Qwen3.5-9B | done | 119 | 1.315 |
+| q38_27b_nothink | Qwen3.8-27B (TP=2) | done | 119 | 1.360 |
+| q38_27b_think | Qwen3.8-27B (TP=2) | running | ~55 | — |
+| Qwen4-35B-A3B (all arms) | weights in `$S/hf_cache` | not started | | |
+
+### History (HISTORY=K; `_keep` = earlier turns keep their reasoning)
+
+| Arm | n | Score | Paired vs K=1 |
+|---|---|---|---|
+| q35_4b_nothink_h2 / h4 / h8 / h32 | 119 each | 1.226 / 1.203 / 1.200 / 1.225 | -0.000 / -0.023 / -0.026 / -0.001 (±~0.02) |
+| q35_4b_think_h4 / h4_keep | 119 / 119 | 1.192 / 1.182 | -0.011 / -0.021 (±0.016) |
+| q35_4b_think_h2 / h2_keep | resumed (176492/176493) | — | |
+| q35_9b_think_h2 / h2_keep | 119 / 119 | 1.313 / 1.317 | -0.003 / +0.002 (±~0.02) |
+| q35_9b_think_h4 / h4_keep | running (176346/176347) | — | |
+
+### Information arms (no v8 prompt; PROMPT=<pack>)
+
+| Arm | Pack (sha) | n | Score | Paired vs v8 |
+|---|---|---|---|---|
+| q35_4b_nothink_tutorial_text_v2 | tutorial_text_v2 (c56f38e3c717) | 119 | 1.094 | -0.132 ± 0.022 |
+| q35_4b_nothink_tools_only_v1 | tools_only_v1 (bbf2c0d65d9f) | 119 | 1.065 | -0.161 ± 0.016 |
+| q35_4b_nothink_tutorial_images_v2 | tutorial_images_v2 (7e3c5ffac8c7) + 49 screens | 119 | 0.939 | -0.287 |
+| text / tools / images x {4B think, 9B, 27B} x {K=1, K=32} | | queued / running | | |
+
+## Decision models (`ops/benchmark_decision.sbatch`, SCHEMA=v2)
+
+Output `$C/icml/decision/<name>_v2/` (smokes: `smoke_<name>/`, 3 seeds).
+
+| Model | Backend | Smoke (3 games) | Full 119 |
+|---|---|---|---|
+| IVE-4B (Illuin) | ive | 1.254 | queued |
+| GLiDE-2B (Fastino) | glide | 0.993 | queued |
+| MOBIUS-1 Flash 9B | hf | 0.959 | queued |
+| GLiDE-9B | glide | 0.762 | queued (slow: 27 min / 3 games) |
+| Perplexity Decider Flash 4B | pplx | 0.653 | queued |
+| T-Decision-1-4B (T-Tech) | tdecision (vLLM + their adapter) | queued | |
+| GLiDE-27B | glide2 (2 A6000s, ops/glide_split.py) | queued | |
+| Perplexity Decider 27B | pplx2 (2 A6000s) | queued | |
+| Clef / Clef-flash / JEV-9B | | dropped Dec 30 (older; add only if a slot is free) | |
+
+## Frontier (CMU gateway, `ops/icml/run_gateway.sh`, effort low, max_tokens 16000)
+
+Pilot started 2026-12-30 19:55 ET from cpulling's Mac (4 workers each). The Nov 50-seed runs
+(re-scored with waste) are in the paper repo's results CSV; these reruns use the bench-icml code.
+
+| Model | Status | n | Score so far |
+|---|---|---|---|
+| openai/gpt-6.1-terra | running | 43 | 1.539 |
+| gemini/gemini-4-hydrogen | running | 20 | 1.476 |
+| us.anthropic.claude-haiku-5-5 | running | 24 | 1.292 |
+| Opus 5.5, GPT-6.3 Astra, GPT-6.1 Sol, Gemini-4 Argon/Carbon, Kimi K3 | after the pilot | | |
+
+## Humans (playtests, GUI final scores with waste)
+
+| Group | C0 (50 games) | C1 (69 games) |
+|---|---|---|
+| all | 0.993 | 1.113 |
+| bottom 50% / top 50% / top 10% | 0.655 / 1.330 / 1.453 | 0.820 / 1.414 / 1.622 |

@@ -1,0 +1,27 @@
+{
+  "schema_version": 2,
+  "name": "tutorial_images_v1",
+  "description": "Tutorial-only arm, images (ICML ablation, 2026-12-30): system text = framing + v8's how-to-call header and tool signatures; the 49 tutorial/Day-1 screens (prompts/tutorial_pages_v1, cropped, 856x608) are pinned as the first user message via bench --briefing-images. Observation block identical to minimal_v8.",
+  "sections": {
+    "tutorial": "You are playing CORA, a turn-based flood-response management game. Human players learn the game only from its tutorial. The first message shows that tutorial's screens, in order, exactly as players saw them; you receive the same information, then play the real game.\n\nIn the real game the screens are replaced by a text state each turn, and the GUI's buttons by the action tools below. Officers' task cards appear in the state as tasks with numbered choices.\n\n",
+    "how_header_typed": "HOW TO ACT — call the typed action tools. Each call is one action,\nresolved against the live state:\n",
+    "how_header_hermes": "HOW TO ACT — call the provided FUNCTIONS. Each turn you may emit any number\nof `<tool_call>{\"name\": \"...\", \"arguments\": {...}}</tool_call>` blocks; their argument schemas are\nlisted above. Each call is one action, resolved against the live state:\n",
+    "tool_signatures": "  build(type, site_id)        type = kitchen | shelter | casework; site_id from `available.buildSites`.\n  hire(kind, count)           kind = untrained | trained.\n  train(count)                promote untrained workers to trained.\n  staff(site, count)          assign free workforce, counted in WORKFORCE UNITS, to a building listed\n                              in `available.needStaff`, passing the EXACT name shown there.\n  deconstruct(site)           tear down a building, freeing its site.\n  task(task_id, choice_id)    answer an active task with one of its offered choices.\n",
+    "tail": "\nYou may make several calls in one turn; they take effect when you end the turn. Emit your tool calls. Optionally include any reasoning before them.\n",
+    "image_preamble_synthetic": "",
+    "image_preamble_real": ""
+  },
+  "template": "{tutorial}{how_header}{tool_signatures}{tail}",
+  "gates": {
+    "how_header": "wire_format"
+  },
+  "observation": {
+    "mark_unavailable_choices": true,
+    "human_parity": true,
+    "info_only_tasks": true,
+    "show_impacts": true,
+    "casework_room_mark": false,
+    "text_map": false,
+    "morning_report": true
+  }
+}

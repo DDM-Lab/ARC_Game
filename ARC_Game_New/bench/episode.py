@@ -45,6 +45,20 @@ class RunConfig:
     map_config: Optional[str] = None
     log_dir: Optional[str] = None
     backend: str = "unity"              # unity | sim (the surrogate; rl.cora_env.CoraEnvConfig.backend)
+    briefing_dir: Optional[str] = None  # images pinned after the system prompt (tutorial-images arm)
+
+
+_BRIEFING = {}
+
+
+def _briefing(image_dir):
+    """The pinned tutorial-screens message for --briefing-images, built once per directory."""
+    if not image_dir:
+        return None
+    if image_dir not in _BRIEFING:
+        from bench.llm import briefing_message
+        _BRIEFING[image_dir] = [briefing_message(image_dir)]
+    return _BRIEFING[image_dir]
 
 
 # Category names for the per-round action mix (actCats); the analysis and plotting scripts read these.
@@ -156,6 +170,7 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
            # K = number of turns the policy sees INCLUDING the current one. K=1 is the legacy
            # stateless path; K>1 carries an append-only window of prior (state, action) turns.
            "history": (history if state_only else 1),
+           "briefing_images": (len(_briefing(cfg.briefing_dir)[0]["content"]) - 1) // 2 if cfg.briefing_dir else 0,
            "image_mode": image_mode if use_image else "none",
            "transfers": "manual" if manual_transfers else "task_only",
            # prompt identity is logged per episode so every record is attributable to an exact
@@ -223,7 +238,7 @@ def run_episode(model, ep_idx, cfg: RunConfig, client, port_pool):
                 try:
                     dec, raw, rtrace, rtok, parsed_ok = ask_tools(
                         client, model, cenv.system_prompt, cenv.tools, user_text, img_b64, eff_temp,
-                        cmd_history, cfg.local)
+                        cmd_history, cfg.local, prefix=_briefing(cfg.briefing_dir))
                     # Slide the window: ask_tools just appended this turn's messages; keep only the last
                     # K-1 prior turns so the cached prefix stays bounded (K=32 keeps the whole episode).
                     # Trim on TURN boundaries, not raw message count. Since the tool-call

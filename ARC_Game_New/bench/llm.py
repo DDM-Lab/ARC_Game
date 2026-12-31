@@ -29,11 +29,17 @@ class LocalOptions:
                           call on all 898 turns of a 32-game run while its reasoning planned several.
                           With N > 1 each call is answered "queued" and the model may keep calling,
                           up to N replies; every call still runs together when the turn ends.
+    keep_reasoning        with history > 1: replay each earlier reply's reasoning as a leading
+                          <think>...</think> in its content. Qwen3/3.5 templates DROP the reasoning of
+                          every assistant turn before the last user message, so this only reaches the
+                          model when the server runs a template that renders it (ops/chat_templates/
+                          *_keepthink.jinja via vllm --chat-template); otherwise it is stripped again.
     """
     reasoning_effort: Optional[str] = None
     max_tokens: Optional[int] = None
     chat_template_kwargs: Optional[dict] = None
     tool_rounds: int = 1
+    keep_reasoning: bool = False
 
 
 def is_anthropic(model):
@@ -54,13 +60,34 @@ def _user_msg(text, image_b64=None):
         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}}]}
 
 
+def briefing_message(image_dir):
+    """A fixed user message holding every image in `image_dir` (sorted by name), each labelled
+    "Screen N" -- the tutorial-images arm (prompts/tutorial_images_v1). Built once per run."""
+    import base64, glob, os
+    files = sorted(glob.glob(os.path.join(image_dir, "*.jpg")) + glob.glob(os.path.join(image_dir, "*.png")))
+    if not files:
+        raise FileNotFoundError(f"no .jpg/.png images in {image_dir}")
+    parts = [{"type": "text", "text": "TUTORIAL SCREENS, in the order the game showed them to human players:"}]
+    for i, f in enumerate(files, 1):
+        mime = "png" if f.endswith(".png") else "jpeg"
+        with open(f, "rb") as fh:
+            b64 = base64.b64encode(fh.read()).decode()
+        parts += [{"type": "text", "text": f"Screen {i}"},
+                  {"type": "image_url", "image_url": {"url": f"data:image/{mime};base64,{b64}"}}]
+    return {"role": "user", "content": parts}
+
+
 def ask_tools(client, model, system_text, tools, user_text, image_b64=None, temperature=None,
-              history=None, local: Optional[LocalOptions] = None):
+              history=None, local: Optional[LocalOptions] = None, prefix=None):
     """One model call: system prompt + tool schema + the turn's user message (rl.CoraEnv builds
     all three); the model may reason, then emits tool calls. Returns (decision, raw_content,
     reasoning_trace, reasoning_tokens, None): the calls go to cora.executor in the round loop,
     which also decides parsed_ok (whether every call was well-formed)."""
     msgs = [{"role": "system", "content": system_text}]
+    # prefix: fixed messages pinned after the system prompt (the tutorial screens); never trimmed
+    # with the history window, and never added to it.
+    if prefix:
+        msgs.extend(prefix)
     if history:
         msgs.extend(history)
     msgs.append(_user_msg(user_text, image_b64))
@@ -129,10 +156,12 @@ def ask_tools(client, model, system_text, tools, user_text, image_b64=None, temp
         # rounds (91.5%) corrupted, Qwen3-14B 397 (38.8%), Qwen3.5-27B 153 (14.9%), and 0/1024
         # at history=1 -- median onset round 2. Record the real tool_calls instead, so the
         # replayed history shows the model the channel it must actually use.
+        # keep_reasoning: this reply's reasoning goes back into history as <think> content.
+        think = f"<think>\n{tr.strip()}\n</think>\n\n" if (local.keep_reasoning and tr) else ""
         if not tcs:
-            turn.append({"role": "assistant", "content": m.content or ""})
+            turn.append({"role": "assistant", "content": think + (m.content or "")})
             break
-        turn.append({"role": "assistant", "content": m.content or None,
+        turn.append({"role": "assistant", "content": (think + (m.content or "")) or None,
                      "tool_calls": [{"id": tc.id, "type": "function",
                                      "function": {"name": tc.function.name,
                                                   "arguments": tc.function.arguments}}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "name": "tutorial_images_v2",
+  "description": "Tutorial-only arm, images (ICML ablation, 2026-12-30): system text = one framing line + the same 2-sentence format blurb; the 49 screens are pinned via bench --briefing-images prompts/tutorial_pages_v1. Tool JSON schemas still sent. Observation identical to minimal_v8.",
+  "sections": {
+    "tutorial": "The first message shows the tutorial screens for the game you are about to play, in order.\n\n",
+    "blurb": "Each turn you receive the current game state as text. Act by calling the provided tools; you may make several calls in one turn.\n",
+    "image_preamble_synthetic": "",
+    "image_preamble_real": ""
+  },
+  "template": "{tutorial}{blurb}",
+  "gates": {},
+  "observation": {
+    "mark_unavailable_choices": true,
+    "human_parity": true,
+    "info_only_tasks": true,
+    "show_impacts": true,
+    "casework_room_mark": false,
+    "text_map": false,
+    "morning_report": true
+  }
+}

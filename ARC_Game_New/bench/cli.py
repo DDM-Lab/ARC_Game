@@ -116,6 +116,12 @@ def parse_args(argv=None):
     ap.add_argument("--no-thinking", action="store_true",
                     help="local servers only: chat_template_kwargs enable_thinking=false (Qwen "
                          "templates move the reasoning out of the visible content)")
+    ap.add_argument("--briefing-images", default=None, metavar="DIR",
+                    help="pin every image in DIR (sorted) as a user message after the system prompt, "
+                         "e.g. prompts/tutorial_pages_v1 with --prompt tutorial_images_v1")
+    ap.add_argument("--keep-reasoning", action="store_true",
+                    help="local servers only, with --history > 1: replay earlier replies' reasoning "
+                         "(needs a server template that renders it; bench.llm.LocalOptions)")
     ap.add_argument("--base-port", type=int, default=BASE_PORT,
                     help="first gym port; workers use base..base+workers-1")
     ap.add_argument("--wandb", action="store_true", help="log results to Weights & Biases")
@@ -186,7 +192,7 @@ def main(argv=None):
     if args.base_url:
         local = LocalOptions(reasoning_effort=args.reasoning_effort, max_tokens=args.max_tokens,
                              chat_template_kwargs={"enable_thinking": False} if args.no_thinking else None,
-                             tool_rounds=args.tool_rounds)
+                             tool_rounds=args.tool_rounds, keep_reasoning=args.keep_reasoning)
     cfg = RunConfig(policy="noop" if args.validate else args.policy,
                     rounds=2 if args.validate else args.rounds,
                     prompt=args.prompt, ablation=args.ablate, show_impacts=args.impacts,
@@ -194,7 +200,8 @@ def main(argv=None):
                     manual_transfers=args.transfers == "manual", obs_encoding=args.obs_encoding,
                     history=args.history, image_mode=args.image_mode, temperature=args.temperature,
                     local=local, decision_rules=not args.decision_no_rules, decision_schema=args.decision_schema, base_seed=args.seed, seeds=seeds, map_config=args.map_config, log_dir=str(ulog_dir),
-                    backend=args.env, obs_overrides=_obs_overrides(args.obs))
+                    backend=args.env, obs_overrides=_obs_overrides(args.obs),
+                    briefing_dir=args.briefing_images)
     port_pool = queue.Queue()
     for w in range(args.workers):
         port_pool.put(args.base_port + w)
