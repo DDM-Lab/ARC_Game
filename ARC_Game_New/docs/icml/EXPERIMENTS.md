@@ -4,7 +4,7 @@ One row per arm. Canonical config unless the arm says otherwise (see README). Sc
 games finished without error; `n` = games done / 119. Paths: Auton `$C=/zfsauton/scratch/cpulling/CORA`.
 Only runs on the paper's code and config (from 2026-12-30 on) belong here; older results are not
 comparable and are left out. Update the row when a run starts, finishes or is dropped; put anything longer in HYPOTHESES.md.
-Last full update: 2026-12-30 21:00 ET.
+Last full update: 2026-12-30 21:40 ET.
 
 ## Baselines and search (CPU, oracle.sim)
 
@@ -43,7 +43,7 @@ Output `$C/icml/llm/<tag>_<suffix>/episodes.jsonl`.
 | q35_4b_think_h4 / h4_keep | 119 / 119 | 1.192 / 1.182 | -0.011 / -0.021 (±0.016) |
 | q35_4b_think_h2 / h2_keep | resumed (176492/176493) | — | |
 | q35_9b_think_h2 / h2_keep | 119 / 119 | 1.313 / 1.317 | -0.003 / +0.002 (±~0.02) |
-| q35_9b_think_h4 / h4_keep | running (176346/176347) | — | |
+| q35_9b_think_h4 / h4_keep | 119 / pending | 1.290 / — | -0.026 ± 0.023 / — |
 
 ### Information arms (no v8 prompt; PROMPT=<pack>)
 
@@ -76,9 +76,9 @@ Pilot started 2026-12-30 19:55 ET from cpulling's Mac (4 workers each), bench-ic
 
 | Model | Status | n | Score so far |
 |---|---|---|---|
-| openai/gpt-6.1-terra | running | 43 | 1.539 |
-| gemini/gemini-4-hydrogen | running | 20 | 1.476 |
-| us.anthropic.claude-haiku-5-5 | running | 24 | 1.292 |
+| openai/gpt-6.1-terra | done | 119 | 1.524 |
+| gemini/gemini-4-hydrogen | running | 82 | 1.460 |
+| us.anthropic.claude-haiku-5-5 | running | 92 | 1.285 |
 | Opus 5.5, GPT-6.3 Astra, GPT-6.1 Sol, Gemini-4 Argon/Carbon, Kimi K3 | after the pilot | | |
 
 
@@ -95,6 +95,7 @@ Pilot started 2026-12-30 19:55 ET from cpulling's Mac (4 workers each), bench-ic
   Smokes pending: GLiDE-27B (glide2), Perplexity 27B (pplx2), T-Decision-1-4B.
 - Qwen3.8-27B thinking v8 (running).
 - History: 4B think h2 / h2_keep, 9B think h4_keep (pending).
+- Decision models running: GLiDE-2B, GLiDE-9B, IVE-4B, MOBIUS-1 Flash.
 - Information arms (tutorial_text_v2, tutorial_images_v2, tools_only_v1), pending:
   - 4B no-think K=32; 4B think K=1 and K=32;
   - 9B no-think and think, K=1 and K=32;
