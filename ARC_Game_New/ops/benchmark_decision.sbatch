@@ -97,7 +97,10 @@ elif [ "$BACKEND" = hf ]; then           # remote-code model with .decide() (MOB
   PYTHONPATH="$DM_PYTHONPATH" $DM_PY ops/serve_pydecider.py "$CKPT" --kind hf --port $PORT --name "$MODEL_NAME" > "$OUT/server.log" 2>&1 &
 elif [ "$BACKEND" = tdecision ]; then    # T-Tech T-Decision: vLLM (their flags) + their SystemOne adapter (src/tdecision_adapter.py)
   VPORT=$((BP + 901))                  # README tested vLLM 0.34; this is vllm027
+  # No CUDA toolkit on Auton nodes: FlashInfer's JIT sampler/attention can't build (as in the llm backend)
+  export VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_WORKER_MULTIPROC_METHOD=spawn
   $PY -m vllm.entrypoints.openai.api_server --model "$CKPT" --served-model-name T-Decision-1 --dtype bfloat16 \
+      --attention-backend TRITON_ATTN \
       --max-model-len ${MAX_LEN:-32768} --max-num-batched-tokens 49152 --no-enable-prefix-caching \
       --no-enable-chunked-prefill --enforce-eager --logprobs-mode raw_logprobs --port $VPORT > "$OUT/vllm.log" 2>&1 &
   VLLM=$!
